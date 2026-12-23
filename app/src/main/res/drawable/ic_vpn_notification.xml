@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shadow VPN status-bar / tile glyph: power symbol inside a spiked ring (white on transparent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M2.00,12 A10.0,10.0 0 1,0 22.00,12 A10.0,10.0 0 1,0 2.00,12 Z M3.70,12 A8.3,8.3 0 1,0 20.30,12 A8.3,8.3 0 1,0 3.70,12 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M17.76,19.53 L20.41,20.41 L19.53,17.76 Z M4.47,17.76 L3.59,20.41 L6.24,19.53 Z M6.24,4.47 L3.59,3.59 L4.47,6.24 Z M19.53,6.24 L20.41,3.59 L17.76,4.47 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M8.92,8.58 A4.6,4.6 0 1,0 15.08,8.58" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round"
+        android:pathData="M12,6.2 L12,12" />
+</vector>

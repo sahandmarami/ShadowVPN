@@ -1,0 +1,35 @@
+# Build outputs
+.gradle/
+build/
+app/build/
+out/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine & SDK paths
+local.properties
+
+# Signing secrets (NEVER commit real keystores or passwords!)
+keystore.properties
+*.jks
+*.keystore
+*.p12
+
+# Generated native engine AAR (built by scripts/build-lantern-aar.sh or GitHub Actions)
+app/libs/*.aar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS / temp
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+
+# Pinned OpenVPN3 deps for the OpenVPN methods (fetched by scripts/fetch-openvpn-deps.sh)
+third_party/
+.cache/

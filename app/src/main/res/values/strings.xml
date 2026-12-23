@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shadow VPN</string>
+    <string name="vpn_notification_channel">Shadow VPN</string>
+    <string name="vpn_notification_connecting">Connecting via Lantern…</string>
+    <string name="vpn_notification_connected">Protected via Lantern</string>
+    <string name="vpn_notification_connecting_proton">Connecting via Proton VPN…</string>
+    <string name="vpn_notification_connected_proton">Protected via Proton VPN</string>
+    <string name="vpn_notification_connecting_mozilla">Connecting via Mozilla…</string>
+    <string name="vpn_notification_connected_mozilla">Protected via Mozilla</string>
+    <string name="vpn_action_disconnect">Disconnect</string>
+</resources>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shadow VPN method icon (proton): neon cyan→violet line art on a navy rounded tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:pathData="M12.5,0.5 L35.5,0.5 Q47.5,0.5 47.5,12.5 L47.5,35.5 Q47.5,47.5 35.5,47.5 L12.5,47.5 Q0.5,47.5 0.5,35.5 L0.5,12.5 Q0.5,0.5 12.5,0.5 Z" android:strokeColor="#FF2A3352" android:strokeWidth="1">
+        <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="0" android:endX="48" android:endY="48" android:startColor="#FF1B2347" android:endColor="#FF0B0E1A" /></aapt:attr>
+    </path>
+    <path android:pathData="M24,7.6 L36.6,12.6 L36.6,22.4 Q36.6,33.6 24,40.4 Q11.4,33.6 11.4,22.4 L11.4,12.6 Z" android:strokeWidth="7.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeAlpha="0.22">
+        <aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="8" android:startY="6" android:endX="40" android:endY="42" android:startColor="#4CD7F6" android:endColor="#8B5CF6" /></aapt:attr>
+    </path>
+    <path android:pathData="M20.4,31.6 L20.4,16.6 L25.6,16.6 Q30.4,16.6 30.4,21.4 Q30.4,26.2 25.6,26.2 L20.4,26.2" android:strokeWidth="7.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeAlpha="0.22">
+        <aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="8" android:startY="6" android:endX="40" android:endY="42" android:startColor="#4CD7F6" android:endColor="#8B5CF6" /></aapt:attr>
+    </path>
+    <path android:pathData="M24,7.6 L36.6,12.6 L36.6,22.4 Q36.6,33.6 24,40.4 Q11.4,33.6 11.4,22.4 L11.4,12.6 Z" android:strokeWidth="2.4" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="8" android:startY="6" android:endX="40" android:endY="42" android:startColor="#4CD7F6" android:endColor="#8B5CF6" /></aapt:attr>
+    </path>
+    <path android:pathData="M20.4,31.6 L20.4,16.6 L25.6,16.6 Q30.4,16.6 30.4,21.4 Q30.4,26.2 25.6,26.2 L20.4,26.2" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="8" android:startY="6" android:endX="40" android:endY="42" android:startColor="#4CD7F6" android:endColor="#8B5CF6" /></aapt:attr>
+    </path>
+</vector>
