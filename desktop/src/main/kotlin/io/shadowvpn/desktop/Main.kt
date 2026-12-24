@@ -71,7 +71,34 @@ fun openUrl(url: String) {
     }
 }
 
+private fun logCrash(where: String, t: Throwable) {
+    runCatching {
+        val f = java.io.File(io.shadowvpn.desktop.engine.AppPaths.logs, "crash.log")
+        f.appendText("---- ${java.time.LocalDateTime.now()} [$where]\n${t.stackTraceToString()}\n")
+    }
+}
+
 fun main() {
+    // Render with OpenGL/software instead of a transparent DirectX surface: on some Windows
+    // GPUs a transparent undecorated window was created (taskbar icon) but never drawn.
+    if (System.getProperty("skiko.renderApi") == null) {
+        val api = runCatching { java.io.File(io.shadowvpn.desktop.engine.AppPaths.home, "render-api.txt").readText().trim() }
+            .getOrNull()?.takeIf { it.isNotEmpty() } ?: "SOFTWARE_FAST"
+        System.setProperty("skiko.renderApi", api)
+    }
+    Thread.setDefaultUncaughtExceptionHandler { th, e -> logCrash(th.name, e) }
+    try {
+        runApp()
+    } catch (t: Throwable) {
+        logCrash("main", t)
+        runCatching {
+            javax.swing.JOptionPane.showMessageDialog(null, "Shadow VPN could not start:\n${t}\n\nLog: %APPDATA%\\ShadowVPN\\logs\\crash.log", "Shadow VPN", javax.swing.JOptionPane.ERROR_MESSAGE)
+        }
+        kotlin.system.exitProcess(1)
+    }
+}
+
+private fun runApp() {
     ShadowStyle.palette = ShadowStyle.Palettes.firstOrNull { it.id == AppSettings.paletteId } ?: ShadowStyle.Palettes[0]
     val controller = VpnController()
     Runtime.getRuntime().addShutdownHook(Thread { runCatching { controller.shutdown() } })
@@ -91,6 +118,8 @@ fun main() {
         )
         var shuttingDown by remember { mutableStateOf(false) }
         Window(
+            visible = true,
+            alwaysOnTop = false,
             onCloseRequest = {
                 if (!shuttingDown) {
                     shuttingDown = true
@@ -102,7 +131,7 @@ fun main() {
             title = "Shadow VPN",
             icon = BitmapPainter(Res.bitmap("drawable/app_icon.png")),
             undecorated = true,
-            transparent = true,
+            transparent = false,
             resizable = false,
         ) {
             App(
@@ -158,8 +187,8 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(26.dp))
-                    .border(1.dp, ShadowStyle.CardBorder, RoundedCornerShape(26.dp)),
+                    .background(ShadowStyle.BgTop)
+                    .border(1.dp, ShadowStyle.CardBorder),
             ) {
                 ShadowBackdrop()
                 Box(Modifier.fillMaxSize().padding(top = 30.dp)) {

@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.shadowvpn.desktop"
-version = "1.0.0"
+version = "1.0.1"
 
 kotlin {
     jvmToolchain(21)
@@ -23,12 +23,12 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "io.shadowvpn.desktop.MainKt"
-        jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Dsun.java2d.d3d=true")
+        jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Dsun.java2d.d3d=false")
 
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "ShadowVPN"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "Shadow VPN"
             vendor = "Shadow VPN"
             copyright = "Shadow VPN"

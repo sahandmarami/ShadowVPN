@@ -381,7 +381,7 @@ fun SettingsSheet(
         )
         Spacer(Modifier.height(14.dp))
         SectionTitle(if (fa) "درباره" else "About")
-        Text("Shadow VPN for Windows 1.0.0", color = ShadowStyle.TextSecondary, fontSize = 12.sp)
+        Text("Shadow VPN for Windows 1.0.1", color = ShadowStyle.TextSecondary, fontSize = 12.sp)
         Text(
             if (fa) "پروتون روی ویندوز به‌زودی اضافه می‌شود." else "Proton for Windows is coming soon.",
             color = ShadowStyle.TextMuted, fontSize = 11.sp,

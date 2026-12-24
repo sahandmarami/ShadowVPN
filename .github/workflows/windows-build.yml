@@ -18,7 +18,7 @@ env:
   MOZILLA_CORE_SHA: "d42be7573ae36d512dd178b54b61304174a53c3e"
   # Version the core and the TUN service report to each other (upstream release at that commit).
   MOZILLA_CORE_VERSION: "1.0.24"
-  APP_VERSION: "1.0.0"
+  APP_VERSION: "1.0.1"
   GOTOOLCHAIN: auto
   CGO_ENABLED: "0"
 
@@ -138,11 +138,13 @@ jobs:
           set -euo pipefail
           TAG="windows-v${APP_VERSION}"
           cat > notes.md <<'EOF'
-          Shadow VPN for Windows 1.0.0 (64-bit)
+          Shadow VPN for Windows 1.0.1 (64-bit)
 
-          - **ShadowVPN-1.0.0-Setup.exe**: installer (per-user, Start menu + desktop shortcut).
-          - **ShadowVPN-1.0.0-windows-x64-portable.zip**: no install; unzip and run `ShadowVPN\ShadowVPN.exe`.
-          - **ShadowVPN-1.0.0.msi**: the same installer as MSI.
+          - **ShadowVPN-1.0.1-Setup.exe**: installer (per-user, Start menu + desktop shortcut).
+          - **ShadowVPN-1.0.1-windows-x64-portable.zip**: no install; unzip and run `ShadowVPN\ShadowVPN.exe`.
+          - **ShadowVPN-1.0.1.msi**: the same installer as MSI.
+
+          Fix in 1.0.1: the window now always appears (1.0.0 could open only as a taskbar icon on some PCs).
 
           Methods: **Mozilla** (Firefox account; whole-system TUN or system proxy) and **Lantern**. Proton for Windows is coming soon.
           Windows asks for administrator permission once, the first time a method installs its tunnel service.
