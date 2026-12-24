@@ -1,0 +1,5 @@
+build/
+.gradle/
+.kotlin/
+resources/windows/*.exe
+resources/windows/*.dll

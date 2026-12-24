@@ -1,0 +1,154 @@
+name: Build Shadow VPN for Windows
+
+# Separate from the Android CI (ci-build.yml): builds only the desktop/ app.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish as GitHub Release windows-v<version> (not marked Latest)"
+        type: boolean
+        default: false
+
+env:
+  # Same pinned Mozilla core commit the Android build binds (ci-build.yml ARMAN_VPN_SHA).
+  MOZILLA_CORE_SHA: "d42be7573ae36d512dd178b54b61304174a53c3e"
+  # Version the core and the TUN service report to each other (upstream release at that commit).
+  MOZILLA_CORE_VERSION: "1.0.24"
+  APP_VERSION: "1.0.0"
+  GOTOOLCHAIN: auto
+  CGO_ENABLED: "0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read pinned Lantern commit (engine/lantern-manifest.json)
+        id: pins
+        run: |
+          LANTERN_SHA=$(python -c "import json;print(json.load(open('engine/lantern-manifest.json'))['engine']['upstreamCommit'])")
+          echo "lantern_sha=${LANTERN_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Lantern ${LANTERN_SHA}, Mozilla core ${MOZILLA_CORE_SHA}"
+
+      - name: Restore cached engines
+        id: engines-cache
+        uses: actions/cache@v4
+        with:
+          path: engines-out
+          key: win-engines-v1-${{ env.MOZILLA_CORE_SHA }}-${{ env.MOZILLA_CORE_VERSION }}-${{ steps.pins.outputs.lantern_sha }}
+
+      - name: Set up Go
+        if: steps.engines-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Build Mozilla core + TUN service (arman-vpn-client core, windows/amd64)
+        if: steps.engines-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p engines-out
+          git clone -q https://github.com/armanlife/arman-vpn-client "$RUNNER_TEMP/arman-vpn"
+          git -C "$RUNNER_TEMP/arman-vpn" checkout -q --detach "$MOZILLA_CORE_SHA"
+          cd "$RUNNER_TEMP/arman-vpn/core"
+          LDF="-s -w -X github.com/armanlife/arman-vpn-client/core/internal/version.Current=${MOZILLA_CORE_VERSION}"
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDF" -o "$GITHUB_WORKSPACE/engines-out/arman-vpn-core.exe" ./cmd/arman-vpn-core
+          GOOS=windows GOARCH=amd64 go build -tags with_gvisor -trimpath -ldflags "$LDF -H windowsgui" -o "$GITHUB_WORKSPACE/engines-out/arman-vpn-tun.exe" ./cmd/arman-vpn-tun
+          ls -l "$GITHUB_WORKSPACE/engines-out"
+
+      - name: Build Lantern daemon + CLI (getlantern/radiance via getlantern/lantern, windows/amd64)
+        if: steps.engines-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/lantern"
+          mkdir -p "$SRC"
+          git -C "$SRC" init -q
+          git -C "$SRC" remote add origin https://github.com/getlantern/lantern.git
+          git -C "$SRC" fetch -q --depth 1 origin "${{ steps.pins.outputs.lantern_sha }}"
+          git -C "$SRC" checkout -q FETCH_HEAD
+          cd "$SRC"
+          TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_grpc"
+          GOOS=windows GOARCH=amd64 go build -mod=mod -trimpath -tags "$TAGS" -ldflags "-s -w" -o "$GITHUB_WORKSPACE/engines-out/lanternd.exe" github.com/getlantern/radiance/cmd/lanternd
+          GOOS=windows GOARCH=amd64 go build -mod=mod -trimpath -tags "$TAGS" -ldflags "-s -w" -o "$GITHUB_WORKSPACE/engines-out/lantern.exe" github.com/getlantern/radiance/cmd/lantern
+          ls -l "$GITHUB_WORKSPACE/engines-out"
+
+      - name: Stage engines into desktop/resources/windows
+        run: |
+          set -euo pipefail
+          cp engines-out/*.exe desktop/resources/windows/
+          ls -l desktop/resources/windows
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Package (installer .exe, .msi, portable app folder)
+        working-directory: desktop
+        run: gradle --no-daemon --console=plain packageExe packageMsi createDistributable
+
+      - name: Collect release files
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          EXE=$(ls desktop/build/compose/binaries/main/exe/*.exe | head -n1)
+          MSI=$(ls desktop/build/compose/binaries/main/msi/*.msi | head -n1)
+          cp "$EXE" "dist/ShadowVPN-${APP_VERSION}-Setup.exe"
+          cp "$MSI" "dist/ShadowVPN-${APP_VERSION}.msi"
+          (cd desktop/build/compose/binaries/main/app && 7z a -tzip -mx=7 "$GITHUB_WORKSPACE/dist/ShadowVPN-${APP_VERSION}-windows-x64-portable.zip" ShadowVPN >/dev/null)
+          (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls -l dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShadowVPN-windows-${{ env.APP_VERSION }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (not Latest)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="windows-v${APP_VERSION}"
+          cat > notes.md <<'EOF'
+          Shadow VPN for Windows 1.0.0 (64-bit)
+
+          - **ShadowVPN-1.0.0-Setup.exe**: installer (per-user, Start menu + desktop shortcut).
+          - **ShadowVPN-1.0.0-windows-x64-portable.zip**: no install; unzip and run `ShadowVPN\ShadowVPN.exe`.
+          - **ShadowVPN-1.0.0.msi**: the same installer as MSI.
+
+          Methods: **Mozilla** (Firefox account; whole-system TUN or system proxy) and **Lantern**. Proton for Windows is coming soon.
+          Windows asks for administrator permission once, the first time a method installs its tunnel service.
+          The files are not code-signed yet, so SmartScreen may warn: choose "More info" → "Run anyway".
+          Android users: the latest Android release stays v1.0.1.
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" dist/* --title "Shadow VPN for Windows ${APP_VERSION}" --notes-file notes.md --latest=false --target "$GITHUB_SHA"

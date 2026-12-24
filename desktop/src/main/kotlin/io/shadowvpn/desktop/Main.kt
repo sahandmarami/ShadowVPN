@@ -1,0 +1,267 @@
+package io.shadowvpn.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowScope
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import io.shadowvpn.desktop.engine.AppSettings
+import io.shadowvpn.desktop.engine.MethodId
+import io.shadowvpn.desktop.engine.VpnController
+import io.shadowvpn.desktop.theme.ShadowStyle
+import io.shadowvpn.desktop.ui.HomeScreen
+import io.shadowvpn.desktop.ui.MethodSheet
+import io.shadowvpn.desktop.ui.MozillaAccountsSheet
+import io.shadowvpn.desktop.ui.MozillaServersSheet
+import io.shadowvpn.desktop.ui.MozillaSignInDialog
+import io.shadowvpn.desktop.ui.Res
+import io.shadowvpn.desktop.ui.SHADOW_VPN_GITHUB_URL
+import io.shadowvpn.desktop.ui.SettingsSheet
+import io.shadowvpn.desktop.ui.ShadowBackdrop
+import kotlinx.coroutines.launch
+import java.awt.Desktop
+import java.awt.GraphicsEnvironment
+import java.net.URI
+
+fun openUrl(url: String) {
+    runCatching {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            Desktop.getDesktop().browse(URI(url))
+        } else {
+            Runtime.getRuntime().exec(arrayOf("rundll32", "url.dll,FileProtocolHandler", url))
+        }
+    }
+}
+
+fun main() {
+    ShadowStyle.palette = ShadowStyle.Palettes.firstOrNull { it.id == AppSettings.paletteId } ?: ShadowStyle.Palettes[0]
+    val controller = VpnController()
+    Runtime.getRuntime().addShutdownHook(Thread { runCatching { controller.shutdown() } })
+
+    // A phone-shaped window like the Android app; shorter on small screens.
+    val screenH = runCatching {
+        val b = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+        b.height
+    }.getOrDefault(900)
+    val h = minOf(800, screenH - 40).coerceAtLeast(560)
+
+    application {
+        val state = rememberWindowState(
+            size = DpSize(410.dp, h.dp),
+            position = WindowPosition(Alignment.Center),
+            placement = WindowPlacement.Floating,
+        )
+        var shuttingDown by remember { mutableStateOf(false) }
+        Window(
+            onCloseRequest = {
+                if (!shuttingDown) {
+                    shuttingDown = true
+                    controller.shutdown()
+                    exitApplication()
+                }
+            },
+            state = state,
+            title = "Shadow VPN",
+            icon = BitmapPainter(Res.bitmap("drawable/app_icon.png")),
+            undecorated = true,
+            transparent = true,
+            resizable = false,
+        ) {
+            App(
+                controller = controller,
+                onMinimize = { state.isMinimized = true },
+                onClose = {
+                    if (!shuttingDown) {
+                        shuttingDown = true
+                        controller.shutdown()
+                        exitApplication()
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, onClose: () -> Unit) {
+    var fa by remember { mutableStateOf(AppSettings.persian) }
+    var showMethods by remember { mutableStateOf(false) }
+    var showServers by remember { mutableStateOf(false) }
+    var showAccounts by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showSignIn by remember { mutableStateOf(false) }
+    val ui = controller.ui
+
+    LaunchedEffect(Unit) {
+        controller.start()
+        controller.refreshIp()
+    }
+    LaunchedEffect(controller.wantsMozillaSignIn) {
+        if (controller.wantsMozillaSignIn) {
+            showSignIn = true
+            controller.wantsMozillaSignIn = false
+        }
+    }
+
+    val font = Res.Vazirmatn
+    val base = TextStyle(fontFamily = font)
+    val typography = Typography(
+        bodyLarge = base, bodyMedium = base, bodySmall = base,
+        titleLarge = base, titleMedium = base, titleSmall = base,
+        labelLarge = base, labelMedium = base, labelSmall = base,
+        headlineLarge = base, headlineMedium = base, headlineSmall = base,
+        displayLarge = base, displayMedium = base, displaySmall = base,
+    )
+    MaterialTheme(
+        colorScheme = darkColorScheme(primary = ShadowStyle.accent1, secondary = ShadowStyle.accent2, background = ShadowStyle.BgTop),
+        typography = typography,
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides if (fa) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(26.dp))
+                    .border(1.dp, ShadowStyle.CardBorder, RoundedCornerShape(26.dp)),
+            ) {
+                ShadowBackdrop()
+                Box(Modifier.fillMaxSize().padding(top = 30.dp)) {
+                    HomeScreen(
+                        ui = ui,
+                        fa = fa,
+                        onToggle = { controller.toggle() },
+                        onRefreshIp = { controller.refreshIp() },
+                        onOpenServers = {
+                            if (ui.method == MethodId.MOZILLA && (ui.mozillaAccounts ?: 0) > 0) showServers = true else showMethods = true
+                        },
+                        onOpenMethods = { showMethods = true },
+                        onOpenSettings = { showSettings = true },
+                        onCyclePalette = {
+                            val list = ShadowStyle.Palettes
+                            val next = list[(list.indexOfFirst { it.id == ShadowStyle.palette.id } + 1) % list.size]
+                            ShadowStyle.palette = next
+                            AppSettings.paletteId = next.id
+                        },
+                        onOpenSignIn = {
+                            if ((ui.mozillaAccounts ?: 0) > 0) showAccounts = true else showSignIn = true
+                        },
+                        onDismissError = { controller.dismissError() },
+                        onGitHub = { openUrl(SHADOW_VPN_GITHUB_URL) },
+                        header = { content -> WindowDraggableArea { content() } },
+                    )
+                }
+                // Title bar: drag area + minimize / close (always LTR, like Windows).
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    WindowDraggableArea(Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Shadow VPN", color = ShadowStyle.TextMuted, fontSize = 11.sp)
+                            Spacer(Modifier.weight(1f))
+                            TitleButton("–", ShadowStyle.TextSecondary, onMinimize)
+                            Spacer(Modifier.width(8.dp))
+                            TitleButton("×", ShadowStyle.Error, onClose)
+                        }
+                    }
+                }
+
+                MethodSheet(
+                    visible = showMethods,
+                    fa = fa,
+                    selected = ui.method,
+                    mozillaAccounts = ui.mozillaAccounts,
+                    onSelect = { controller.selectMethod(it) },
+                    onOpenAccounts = { showMethods = false; if ((ui.mozillaAccounts ?: 0) > 0) showAccounts = true else showSignIn = true },
+                    onOpenServers = { showMethods = false; showServers = true },
+                    onDismiss = { showMethods = false },
+                )
+                MozillaServersSheet(
+                    visible = showServers,
+                    fa = fa,
+                    selection = ui.selection,
+                    onPick = { controller.setMozillaLocation(it) },
+                    onDismiss = { showServers = false },
+                )
+                MozillaAccountsSheet(
+                    visible = showAccounts,
+                    fa = fa,
+                    onAdd = { showAccounts = false; showSignIn = true },
+                    onChanged = { kotlinx.coroutines.MainScope().launch { controller.refreshMozillaAccounts() } },
+                    onDismiss = { showAccounts = false },
+                )
+                SettingsSheet(
+                    visible = showSettings,
+                    fa = fa,
+                    onLanguage = { fa = it; AppSettings.persian = it },
+                    onPalette = { id ->
+                        ShadowStyle.palette = ShadowStyle.Palettes.first { it.id == id }
+                        AppSettings.paletteId = id
+                    },
+                    onDismiss = { showSettings = false },
+                )
+                MozillaSignInDialog(
+                    visible = showSignIn,
+                    fa = fa,
+                    onSignedIn = {
+                        showSignIn = false
+                        kotlinx.coroutines.MainScope().launch { controller.refreshMozillaAccounts() }
+                    },
+                    onDismiss = { showSignIn = false },
+                    openUrl = ::openUrl,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleButton(label: String, color: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.16f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = color, fontSize = 13.sp)
+    }
+}
