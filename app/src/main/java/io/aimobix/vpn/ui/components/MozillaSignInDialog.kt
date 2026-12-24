@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +34,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,33 +75,98 @@ fun MozillaSignInDialog(
     var answerText by remember { mutableStateOf("") }
     var lastError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // Informational line under the challenge (e.g. "wrong answer, new image").
+    var notice by remember { mutableStateOf("") }
+    // What the last submitted answer answered: the core's POST reply is a
+    // snapshot taken before its sign-in goroutine moves on, so it can still
+    // show the OLD step/image. Poll results equal to it are ignored for a
+    // few seconds instead of being shown as a fresh challenge.
+    var submittedStep by remember { mutableStateOf("") }
+    var submittedCaptcha by remember { mutableStateOf("") }
+    var submittedError by remember { mutableStateOf("") }
+    var submittedAt by remember { mutableStateOf(0L) }
+    // Accounts that existed before this sign-in started: a new one appearing
+    // means Mozilla accepted the sign-in even if a step reply was lost.
+    var baselineIds by remember { mutableStateOf<Set<String>?>(null) }
+    var finished by remember { mutableStateOf(false) }
 
-    // Poll the sign-in while the core works with Mozilla.
-    LaunchedEffect(signIn?.id, signIn?.step) {
+    val rateLimitedFa = "موزیلا موقتاً تلاش‌ها را محدود کرده؛ کمی بعد دوباره امتحان کنید یا از ورود وب استفاده کنید"
+    val rateLimitedEn = "Mozilla is temporarily limiting attempts; try again a bit later or use the web sign-in"
+
+    fun succeed() {
+        if (finished) return
+        finished = true
+        busy = false
+        onSignedIn()
+    }
+
+    /** True when the core's account list shows the account this sign-in added. */
+    suspend fun accountAppeared(s: MozillaEngine.SignInState?): Boolean {
+        val e = engine ?: return false
+        val rows = e.listAccounts(ctx).getOrNull() ?: return false
+        val base = baselineIds ?: return false
+        if (s != null && s.accountId.isNotBlank() && rows.any { it.id == s.accountId }) return true
+        val wanted = email.trim()
+        return rows.any { row ->
+            row.id !in base && (wanted.isEmpty() || row.email.equals(wanted, ignoreCase = true) || row.email.isBlank())
+        }
+    }
+
+    // Poll the sign-in for as long as it runs (working AND waiting for an
+    // answer): only the poll sees the step the core really is on.
+    LaunchedEffect(signIn?.id) {
         val e = engine ?: return@LaunchedEffect
         val id = signIn?.id ?: return@LaunchedEffect
         if (id.isEmpty()) return@LaunchedEffect
         var fails = 0
-        while (true) {
-            val s = signIn ?: break
-            if (s.id != id || s.step != "working") break
-            delay(1500)
+        var tick = 0
+        while (!finished) {
+            delay(1200)
+            tick++
+            val cur = signIn ?: break
+            if (cur.id != id) break
             val r = e.signInPoll(ctx, id).getOrNull()
             if (r == null) {
                 fails++
                 if (fails >= 3) {
+                    // The core may have dropped the sign-in after finishing it.
+                    if (accountAppeared(cur)) { succeed(); break }
                     lastError = if (isFa) "ارتباط با هسته قطع شد؛ دوباره تلاش کنید" else "Core unreachable — try again"
+                    busy = false
                     break
                 }
                 continue
             }
             fails = 0
-            signIn = r
+            val stale = submittedAt > 0 &&
+                System.currentTimeMillis() - submittedAt < 4000 &&
+                r.step == submittedStep && r.captcha == submittedCaptcha && r.error == submittedError
+            if (stale) continue
             if (r.isDone) {
-                onSignedIn()
+                signIn = r
+                succeed()
                 break
             }
-            if (r.isFailed) break
+            if (r.isFailed) {
+                if (accountAppeared(r)) { succeed(); break }
+                signIn = r
+                busy = false
+                break
+            }
+            if (r.needsAnswer && submittedAt > 0) {
+                // The core asks again after our answer: say why.
+                notice = when {
+                    r.step == "need_captcha" && submittedStep == "need_captcha" && r.captcha != submittedCaptcha ->
+                        if (isFa) "پاسخ پذیرفته نشد؛ تصویر جدید را وارد کنید" else "Answer not accepted — type the new image"
+                    else -> ""
+                }
+                submittedAt = 0L
+                answerText = ""
+            }
+            if (r != cur) signIn = r
+            if (!r.isRunning || r.needsAnswer) busy = false
+            // Every few polls, check whether the account already landed.
+            if (tick % 3 == 0 && accountAppeared(r)) { succeed(); break }
         }
     }
 
@@ -118,7 +186,7 @@ fun MozillaSignInDialog(
         "wrong_password" -> if (isFa) "رمز عبور اشتباه است — دوباره وارد کنید" else "Wrong password — try again"
         "no_account" -> if (isFa) "چنین ایمیلی در موزیلا ثبت‌نام نیست" else "No Mozilla account has this email"
         "no_password" -> if (isFa) "این حساب رمز ندارد (ورود با گوگل/اپل) — از ورود وب استفاده کنید" else "This account has no password — use the web sign-in"
-        "too_many_attempts" -> if (isFa) "موزیلا درخواست کرد صبر کنید — کمی بعد دوباره" else "Mozilla asks you to wait — try again shortly"
+        "too_many_attempts", "blocked" -> if (isFa) rateLimitedFa else rateLimitedEn
         "unblock_code_rejected" -> if (isFa) "کد رفع انسداد اشتباه بود" else "The unblock code was wrong"
         "wrong_code" -> if (isFa) "کد تأیید اشتباه است" else "The verification code is wrong"
         "wrong_totp" -> if (isFa) "کد دو مرحله‌ای اشتباه است" else "The two-factor code is wrong"
@@ -126,9 +194,19 @@ fun MozillaSignInDialog(
         "timed_out" -> if (isFa) "مهلت ورود تمام شد — دوباره تلاش کنید" else "The sign-in timed out — try again"
         "network" -> if (isFa) "دسترسی به موزیلا ممکن نشد — از ورود وب استفاده کنید" else "Mozilla could not be reached — use the web sign-in"
         "dns" -> if (isFa) "DNS جواب نداد — ورود وب را امتحان کنید" else "DNS failed — try the web sign-in"
-        "blocked" -> if (isFa) "موزیلا ورود دستی را رد کرد — از ورود وب استفاده کنید" else "Mozilla refused the manual sign-in — use the web sign-in"
         "token_blocked" -> if (isFa) "موزیلا درخواست نهایی را رد کرد — از ورود وب استفاده کنید" else "Mozilla refused the final request — use the web sign-in"
-        else -> s.error.ifBlank { s.step }
+        else -> {
+            val e = s.error.lowercase()
+            when {
+                // Fastly gave up after too many challenge rounds, or HTTP 429.
+                "rounds" in e || "429" in e || "too many" in e || "rate limit" in e ->
+                    if (isFa) rateLimitedFa else rateLimitedEn
+                "deadline exceeded" in e ->
+                    if (isFa) "مهلت حل چالش تمام شد — ورود را دوباره شروع کنید و چالش را سریع‌تر (کمتر از یک دقیقه) وارد کنید"
+                    else "The challenge timed out — start again and answer within a minute"
+                else -> s.error.ifBlank { s.step }
+            }
+        }
     }
 
     fun fieldBox(): Modifier = Modifier
@@ -223,9 +301,17 @@ fun MozillaSignInDialog(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         if (busy) return@ActionPill
+                        if (email.isBlank() || password.isEmpty()) {
+                            lastError = if (isFa) "ایمیل و رمز را وارد کنید" else "Enter the email and password"
+                            return@ActionPill
+                        }
                         busy = true
                         scope.launch {
                             lastError = ""
+                            notice = ""
+                            submittedAt = 0L
+                            finished = false
+                            baselineIds = engine?.listAccounts(ctx)?.getOrNull()?.map { it.id }?.toSet()
                             engine?.signInStart(ctx, email.trim(), password)
                                 ?.onSuccess { signIn = it; answerText = "" }
                                 ?.onFailure { lastError = it.message.orEmpty() }
@@ -263,8 +349,33 @@ fun MozillaSignInDialog(
                 if (st.message.isNotBlank() || st.step.isNotBlank()) {
                     Text(text = stepText(st), fontSize = 11.5.sp, color = AimobixColors.TextSecondary, maxLines = 4)
                 }
+                if (st.step == "working" && busy) {
+                    Text(
+                        text = if (isFa) "در حال بررسی پاسخ… لطفاً صبر کنید" else "Checking… please wait",
+                        fontSize = 11.sp,
+                        color = AimobixColors.AmberGold,
+                    )
+                }
+                if (st.needsAnswer && (st.errorCode.isNotBlank() || st.error.isNotBlank())) {
+                    Text(
+                        text = mappedError(st),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AimobixColors.ErrorRed,
+                        maxLines = 4,
+                    )
+                }
+                if (st.needsAnswer && notice.isNotBlank()) {
+                    Text(text = notice, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = AimobixColors.ErrorRed)
+                }
                 if (st.needsAnswer) {
                     if (st.step == "need_captcha") {
+                        Text(
+                            text = if (isFa) "حروف تصویر را دقیقاً همان‌طور که می‌بینید (کمتر از یک دقیقه) وارد کنید"
+                            else "Type the characters exactly as shown (within a minute)",
+                            fontSize = 10.5.sp,
+                            color = AimobixColors.TextSecondary,
+                        )
                         // Only render bounded inline images supplied by the local core.
                         val captchaBitmap = remember(st.captcha) {
                             runCatching {
@@ -297,15 +408,25 @@ fun MozillaSignInDialog(
                             )
                         }
                     }
-                    Text(
+                    if (st.step != "need_email_link") Text(
                         text = if (isFa) "کد / چالش موزیلا:" else "Mozilla challenge:",
                         fontSize = 11.5.sp,
                         color = AimobixColors.AmberGold,
                     )
-                    BasicTextField(
+                    if (st.step != "need_email_link") BasicTextField(
                         value = answerText,
                         onValueChange = { answerText = it },
                         singleLine = true,
+                        // No auto-capitalisation / autocorrect / predictions: Samsung's
+                        // keyboard otherwise rewrites CAPTCHA letters before they are sent.
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = when (st.step) {
+                                "need_email_code", "need_totp" -> KeyboardType.Number
+                                else -> KeyboardType.Password
+                            },
+                        ),
                         textStyle = TextStyle(color = AimobixColors.TextPrimary, fontSize = 14.sp),
                         cursorBrush = SolidColor(AimobixColors.AmberGold),
                         modifier = fieldBox(),
@@ -313,19 +434,47 @@ fun MozillaSignInDialog(
                     ActionPill(
                         label = when {
                             busy -> if (isFa) "در حال ارسال…" else "Submitting…"
+                            st.step == "need_email_link" -> if (isFa) "لینک را باز کردم، ادامه" else "I opened the link — continue"
                             else -> if (isFa) "ارسال پاسخ" else "Submit"
                         },
-                        color = AimobixColors.AmberGold,
+                        color = if (busy) AimobixColors.TextSecondary else AimobixColors.AmberGold,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             if (busy) return@ActionPill
+                            val value = answerText.trim()
+                            if (value.isEmpty() && st.step != "need_email_link") {
+                                notice = if (isFa) "پاسخ را وارد کنید" else "Enter the answer"
+                                return@ActionPill
+                            }
                             busy = true
+                            notice = ""
+                            lastError = ""
                             scope.launch {
                                 val id = st.id
-                                engine?.signInAnswer(ctx, id, answerText.trim())
-                                    ?.onSuccess { signIn = it; answerText = "" }
-                                    ?.onFailure { lastError = it.message.orEmpty() }
-                                busy = false
+                                submittedStep = st.step
+                                submittedCaptcha = st.captcha
+                                submittedError = st.error
+                                submittedAt = System.currentTimeMillis()
+                                val res = engine?.signInAnswer(ctx, id, value)
+                                if (res == null || res.isFailure) {
+                                    // Usually "not waiting for input": the core already moved
+                                    // on (maybe finished). Let the poll / account list decide.
+                                    submittedAt = 0L
+                                    if (accountAppeared(st)) { succeed(); return@launch }
+                                    val fresh = engine?.signInPoll(ctx, id)?.getOrNull()
+                                    when {
+                                        fresh == null -> {
+                                            lastError = res?.exceptionOrNull()?.message.orEmpty()
+                                            busy = false
+                                        }
+                                        fresh.isDone -> { signIn = fresh; succeed() }
+                                        else -> { signIn = fresh; busy = fresh.step == "working" }
+                                    }
+                                    return@launch
+                                }
+                                // Show "checking" until the poll reports the core's real
+                                // next step; the reply itself may be a stale snapshot.
+                                signIn = st.copy(step = "working", message = "", captcha = "", error = "", errorCode = "")
                             }
                         },
                     )
@@ -370,7 +519,7 @@ fun MozillaSignInDialog(
                             label = if (isFa) "تلاش دوباره" else "Try again",
                             color = AimobixColors.AmberGold,
                             modifier = Modifier.weight(1f),
-                            onClick = { signIn = null; lastError = "" },
+                            onClick = { signIn = null; lastError = ""; notice = ""; submittedAt = 0L; busy = false },
                         )
                         ActionPill(
                             label = if (isFa) "انصراف" else "Cancel",

@@ -64,7 +64,7 @@ android {
         targetSdk = 36
         versionCode = shadowVersionCode
         // Keep the user-facing version clean; versionCode still increases for updates.
-        versionName = "1.0.0"
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

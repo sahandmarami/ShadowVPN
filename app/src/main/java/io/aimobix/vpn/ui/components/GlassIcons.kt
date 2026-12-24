@@ -296,15 +296,16 @@ fun YouTubeGlassBadge(size: Dp = 42.dp) {
     }
 }
 
-/** Shadow VPN Lantern method icon (lantern). Neon cyan→violet line art on a navy tile (vector, crisp at any size). */
+/** Shadow VPN Lantern method icon: the user's neon lantern artwork (WebP tile with its own glowing border). */
 @Composable
 fun LanternGlassBadge(size: Dp = 38.dp) {
     Image(
         painter = painterResource(io.aimobix.vpn.R.drawable.ic_method_lantern),
         contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(percent = 26)),
+            .clip(RoundedCornerShape(percent = 20)),
     )
 }
 
@@ -355,27 +356,29 @@ private fun DrawScope.drawDnsRadarGlyph() {
     )
 }
 
-/** Shadow VPN Proton method icon (shield + P). Neon cyan→violet line art on a navy tile (vector, crisp at any size). */
+/** Shadow VPN Proton method icon: the user's neon shield artwork (WebP tile with its own glowing border). */
 @Composable
 fun ProtonGlassBadge(size: Dp = 38.dp) {
     Image(
         painter = painterResource(io.aimobix.vpn.R.drawable.ic_method_proton),
         contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(percent = 26)),
+            .clip(RoundedCornerShape(percent = 20)),
     )
 }
 
-/** Shadow VPN Mozilla method icon (fox head). Neon cyan→violet line art on a navy tile (vector, crisp at any size). */
+/** Shadow VPN Mozilla method icon: the user's neon fox artwork (WebP tile with its own glowing border). */
 @Composable
 fun MozillaGlassBadge(size: Dp = 38.dp) {
     Image(
         painter = painterResource(io.aimobix.vpn.R.drawable.ic_method_mozilla),
         contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(percent = 26)),
+            .clip(RoundedCornerShape(percent = 20)),
     )
 }
 

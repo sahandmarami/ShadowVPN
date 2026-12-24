@@ -5,7 +5,10 @@ import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -22,11 +25,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +51,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import io.aimobix.vpn.engine.MethodRegistry
 import io.aimobix.vpn.model.AppLanguage
@@ -52,7 +60,10 @@ import io.aimobix.vpn.mozilla.MozillaEngine
 import io.aimobix.vpn.service.AppLog
 import io.aimobix.vpn.ui.theme.AimobixColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import org.json.JSONObject
@@ -91,6 +102,15 @@ fun MozillaBrowserSignIn(
     var lastToken by remember { mutableStateOf("") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var reloadTick by remember { mutableStateOf(0) }
+    // Page load state, so the area is never just a dark empty box.
+    var progress by remember { mutableStateOf(0) }
+    var pageVisible by remember { mutableStateOf(false) }
+    // Load Mozilla's page directly instead of through the core's proxy
+    // (after the proxied load failed or stalled).
+    var useDirect by remember { mutableStateOf(false) }
+    var triedDirectAuto by remember { mutableStateOf(false) }
+    // Bumped to recreate the WebView (after its renderer died).
+    var webViewGen by remember { mutableStateOf(0) }
 
     val loginUrl = remember {
         "https://accounts.firefox.com/?context=fx_desktop_v3&service=sync&action=email"
@@ -156,25 +176,36 @@ fun MozillaBrowserSignIn(
         errorText = ""
         lastToken = ""
         finished = false
-        if (!proxyOpen) {
-            val address = engine?.openSignInProxy(ctx)?.getOrNull()
-            if (address == null) {
-                errorText = if (isFa) {
-                    "هسته موزیلا در دسترس نیست — ورود دستی را بزنید"
-                } else {
-                    "The Mozilla core is unreachable — use manual sign-in"
-                }
-                return@LaunchedEffect
-            }
-            proxyOpen = true
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+        progress = 0
+        pageVisible = false
+        status = if (isFa) "در حال آماده‌سازی…" else "Preparing…"
+        if (useDirect) {
+            // Direct path: drop the override so the WebView uses the network.
+            if (proxySet && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                 suspendCoroutine { cont ->
-                    ProxyController.getInstance().setProxyOverride(
-                        ProxyConfig.Builder().addProxyRule(address).build(),
-                        ContextCompat.getMainExecutor(ctx),
-                    ) {
-                        proxySet = true
+                    ProxyController.getInstance().clearProxyOverride(ContextCompat.getMainExecutor(ctx)) {
                         cont.resume(Unit)
+                    }
+                }
+            }
+            proxySet = false
+        } else if (!proxyOpen || !proxySet) {
+            val address = withTimeoutOrNull(12_000) { engine?.openSignInProxy(ctx)?.getOrNull() }
+            if (address == null) {
+                // No proxy from the core: the page can still load directly.
+                AppLog.warn(LogCategory.MOZILLA, "sign-in proxy unavailable; loading Mozilla's page directly")
+                useDirect = true
+            } else {
+                proxyOpen = true
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                    suspendCoroutine { cont ->
+                        ProxyController.getInstance().setProxyOverride(
+                            ProxyConfig.Builder().addProxyRule(address).build(),
+                            ContextCompat.getMainExecutor(ctx),
+                        ) {
+                            proxySet = true
+                            cont.resume(Unit)
+                        }
                     }
                 }
             }
@@ -184,7 +215,30 @@ fun MozillaBrowserSignIn(
         } else {
             "Sign in on Mozilla's page — keep it open"
         }
-        webViewRef?.loadUrl(loginUrl)
+        // The WebView may not exist yet on the very first frame.
+        val view = withTimeoutOrNull(5_000) { snapshotFlow { webViewRef }.filterNotNull().first() }
+        if (view == null) {
+            errorText = if (isFa) "نمایشگر وب آماده نشد — دوباره تلاش کنید" else "The web view did not start — retry"
+            return@LaunchedEffect
+        }
+        view.stopLoading()
+        view.loadUrl(loginUrl)
+        // Watchdog: nothing visible after ~15 s means a stalled path.
+        delay(15_000)
+        if (!pageVisible && errorText.isEmpty() && !finished) {
+            AppLog.warn(LogCategory.MOZILLA, "sign-in page not visible after 15s (direct=$useDirect, progress=$progress)")
+            if (!useDirect && !triedDirectAuto) {
+                triedDirectAuto = true
+                useDirect = true
+                reloadTick++
+            } else {
+                errorText = if (isFa) {
+                    "صفحهٔ موزیلا بعد از ۱۵ ثانیه باز نشد — دوباره تلاش کنید یا ورود دستی را بزنید"
+                } else {
+                    "Mozilla's page did not load within 15 s — retry or use manual sign-in"
+                }
+            }
+        }
     }
 
     // The page signed in with a session: the core follows it from here and
@@ -314,9 +368,23 @@ fun MozillaBrowserSignIn(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
         )
-        setBackgroundColor(AndroidColor.parseColor("#0D1020"))
+        // White, like Mozilla's page: a dark WebView background is what showed
+        // as a "black page" whenever nothing had painted yet.
+        setBackgroundColor(AndroidColor.WHITE)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        // Never auto-darken Mozilla's page (Samsung dark mode can turn it
+        // into near-black on black).
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false) }
+        }
+        runCatching {
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        }
         settings.userAgentString = firefoxUa
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.setSupportMultipleWindows(false)
@@ -331,15 +399,60 @@ fun MozillaBrowserSignIn(
             },
             "AimobixFxa",
         )
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progress = newProgress
+            }
+        }
         webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 view?.evaluateJavascript(hookJs, null)
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                pageVisible = true
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 // Injected again for pages whose start was missed; the hook
                 // installs itself only once.
                 view?.evaluateJavascript(hookJs, null)
+                if (url != null && url.startsWith("https://")) pageVisible = true
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: android.webkit.SslErrorHandler?,
+                error: android.net.http.SslError?,
+            ) {
+                // Never proceed past a bad certificate; say so instead of a blank page.
+                handler?.cancel()
+                AppLog.warn(LogCategory.MOZILLA, "sign-in WebView SSL error ${error?.primaryError} on ${error?.url}")
+                if (errorText.isEmpty()) {
+                    errorText = if (isFa) {
+                        "اتصال امن به موزیلا برقرار نشد (گواهی SSL) — دوباره تلاش کنید"
+                    } else {
+                        "Secure connection to Mozilla failed (SSL certificate) — retry"
+                    }
+                }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?,
+            ): Boolean {
+                // The page's renderer died (often under memory pressure): drop
+                // this WebView instead of crashing the app or staying black.
+                AppLog.warn(LogCategory.MOZILLA, "sign-in WebView renderer gone (crash=${detail?.didCrash()})")
+                if (webViewRef === view) webViewRef = null
+                runCatching { view?.destroy() }
+                errorText = if (isFa) {
+                    "نمایشگر صفحه بسته شد — «تلاش دوباره» را بزنید"
+                } else {
+                    "The page renderer stopped — tap Retry"
+                }
+                webViewGen++
+                return true
             }
 
             override fun onReceivedError(
@@ -350,7 +463,14 @@ fun MozillaBrowserSignIn(
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true && errorText.isEmpty()) {
                     val desc = error?.description?.toString().orEmpty()
-                    AppLog.warn(LogCategory.MOZILLA, "sign-in WebView main-frame error: $desc")
+                    AppLog.warn(LogCategory.MOZILLA, "sign-in WebView main-frame error: $desc (direct=$useDirect)")
+                    if (!useDirect && !triedDirectAuto) {
+                        // The core's proxy path failed: try Mozilla directly once.
+                        triedDirectAuto = true
+                        useDirect = true
+                        reloadTick++
+                        return
+                    }
                     errorText = if (isFa) {
                         "صفحه موزیلا باز نشد — اینترنت/پروکسی ($desc)"
                     } else {
@@ -421,18 +541,63 @@ fun MozillaBrowserSignIn(
                     .padding(bottom = 8.dp),
             )
 
+            if (!pageVisible && errorText.isEmpty()) {
+                LinearProgressIndicator(
+                    progress = { (progress.coerceIn(0, 100) / 100f).coerceAtLeast(0.03f) },
+                    color = AimobixColors.AmberGold,
+                    trackColor = Color.White.copy(alpha = 0.1f),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(horizontal = 10.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    // No clip() here: clipping an AndroidView WebView into a
+                    // rounded graphics layer renders it black on some devices.
                     .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
             ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { context -> createWebView(context).also { webViewRef = it } },
-                )
+                key(webViewGen) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { context -> createWebView(context).also { webViewRef = it } },
+                        onRelease = { view ->
+                            if (webViewRef === view) webViewRef = null
+                            runCatching { view.stopLoading(); view.destroy() }
+                        },
+                    )
+                }
+                if (!pageVisible) {
+                    // Cover the empty WebView with a clear state instead of a blank page.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF141826)),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (errorText.isEmpty()) {
+                            CircularProgressIndicator(color = AimobixColors.AmberGold)
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = if (isFa) "در حال بارگذاری صفحهٔ موزیلا… ${progress}٪" else "Loading Mozilla's page… $progress%",
+                                fontSize = 12.sp,
+                                color = AimobixColors.TextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                        } else {
+                            Text(
+                                text = errorText,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AimobixColors.ErrorRed,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             if (errorText.isNotEmpty()) {
@@ -455,7 +620,10 @@ fun MozillaBrowserSignIn(
                         label = if (isFa) "تلاش دوباره" else "Retry",
                         color = AimobixColors.AmberGold,
                         modifier = Modifier.weight(1f),
-                        onClick = { reloadTick++ },
+                        onClick = {
+                            triedDirectAuto = false
+                            reloadTick++
+                        },
                     )
                     ActionPill(
                         label = if (isFa) "بستن" else "Close",
