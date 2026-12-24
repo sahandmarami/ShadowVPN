@@ -23,8 +23,8 @@ data class MethodInfo(
 val Methods = listOf(
     MethodInfo(
         MethodId.MOZILLA, "موزیلا", "Mozilla",
-        "سرورهای موزیلا با حساب فایرفاکس (۵۰ گیگ رایگان در ماه)",
-        "Mozilla's servers with a Firefox account (50 GB free a month)",
+        "سرورهای موزیلا با حساب فایرفاکس",
+        "Mozilla's servers with a Firefox account",
         "drawable/ic_method_mozilla.png", true,
     ),
     MethodInfo(
