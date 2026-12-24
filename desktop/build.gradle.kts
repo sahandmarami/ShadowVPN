@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.shadowvpn.desktop"
-version = "1.0.1"
+version = "1.0.2"
 
 kotlin {
     jvmToolchain(21)
@@ -28,7 +28,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "ShadowVPN"
-            packageVersion = "1.0.1"
+            packageVersion = "1.0.2"
             description = "Shadow VPN"
             vendor = "Shadow VPN"
             copyright = "Shadow VPN"

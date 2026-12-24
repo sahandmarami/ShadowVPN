@@ -3,3 +3,4 @@ build/
 .kotlin/
 resources/windows/*.exe
 resources/windows/*.dll
+resources/windows/lantern-version.txt

@@ -156,6 +156,8 @@ object MozillaCore {
         val code: String,
         val on: Boolean,
         val systemProxy: String,
+        /** The local proxy's listen address (e.g. 127.0.0.1:10808), "" when it is off. */
+        val proxyListen: String,
         val tunSupported: Boolean,
         val tunInstalled: Boolean,
         val tunState: String,
@@ -191,6 +193,7 @@ object MozillaCore {
             code = state.optString("code"),
             on = j.optJSONObject("proxy") != null,
             systemProxy = j.optString("system_proxy"),
+            proxyListen = j.optJSONObject("proxy")?.optString("listen").orEmpty(),
             tunSupported = j.optBoolean("tun_supported"),
             tunInstalled = tun?.optBoolean("installed") ?: false,
             tunState = tun?.optString("state").orEmpty(),

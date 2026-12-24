@@ -111,6 +111,37 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         activeMethod = ui.method
         update { it.copy(phase = Phase.CONNECTED, connectedAt = System.currentTimeMillis(), detail = "", samples = emptyList()) }
         startPolling(ui.method)
+        if (ui.method == MethodId.MOZILLA) checkMozillaInternet()
+    }
+
+    /**
+     * Mozilla keeps its working flow: after connecting, a real internet check runs in the
+     * background and only warns (it never disconnects).
+     */
+    private fun checkMozillaInternet() {
+        val connectedAt = ui.connectedAt
+        scope.launch {
+            delay(1500)
+            val st = runCatching { MozillaCore.status() }.getOrNull()
+            val proxy = if (st != null && st.systemProxy == "set") proxyAddress(st.proxyListen) else null
+            val r = InternetCheck.check(15_000, proxy)
+            AppLog.write("mozilla internet check: ${if (r.ok) "ok ${r.url} ${r.ms}ms" else "failed ${r.url} ${r.error}"} (mode=${st?.systemProxy})")
+            if (!r.ok && ui.phase == Phase.CONNECTED && ui.method == MethodId.MOZILLA && ui.connectedAt == connectedAt) {
+                update {
+                    it.copy(notice = t(
+                        "موزیلا وصل است ولی آزمایش اینترنت جواب نداد. اگر سایت‌ها باز نمی‌شوند، قطع و وصل کنید یا موقعیت دیگری انتخاب کنید.",
+                        "Mozilla is connected, but the internet check did not get through. If sites don't open, reconnect or pick another location.",
+                    ))
+                }
+            }
+        }
+    }
+
+    private fun proxyAddress(listen: String): java.net.InetSocketAddress? {
+        if (listen.isBlank()) return null
+        val host = listen.substringBeforeLast(':').trim('[', ']').let { if (it.isBlank() || it == "0.0.0.0" || it == "::") "127.0.0.1" else it }
+        val port = listen.substringAfterLast(':').toIntOrNull() ?: return null
+        return java.net.InetSocketAddress(host, port)
     }
 
     private suspend fun disconnectLocked() {
@@ -135,6 +166,11 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
     /** Returns null on success, "" for a silent stop (sign-in needed), else the error text. */
     private suspend fun connectMozilla(): String? {
         update { it.copy(detail = t("در حال آماده‌سازی هستهٔ موزیلا…", "Starting the Mozilla core…")) }
+        // Two tunnels at once black-hole traffic: take Lantern's down if it is still up.
+        if (LanternService.available() && LanternService.status()?.status == "connected") {
+            AppLog.write("mozilla connect: Lantern was still connected; disconnecting it")
+            LanternService.disconnect()
+        }
         if (!MozillaCore.ensureStarted()) {
             return when (MozillaCore.lastStartError) {
                 "port_in_use" -> t("پورت 10820 دست برنامهٔ دیگری است (مثلاً یک کلاینت دیگر). آن را ببندید و دوباره امتحان کنید.",
@@ -214,30 +250,116 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
 
     // ---------------------------------------------------------------- Lantern
 
+    /** Set once this app run has handed the daemon its time zone + locale and refetched config. */
+    private var lanternConfigRefreshed = false
+
     private suspend fun connectLantern(): String? {
         if (!LanternService.available()) return t("موتور لنترن در این نسخه نیست", "The Lantern engine is missing from this build")
+        // Two tunnels at once black-hole traffic: make sure Mozilla is off.
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
         update { it.copy(detail = t("در حال آماده‌سازی سرویس لنترن…", "Preparing the Lantern service…")) }
-        val d = LanternService.ensureDaemon {
-            update { it.copy(detail = t("نصب سرویس لنترن (یک بار؛ ویندوز اجازهٔ مدیر می‌خواهد)…", "Installing the Lantern service (once; Windows asks for admin)…")) }
-        }
+        val d = LanternService.ensureDaemon(
+            onInstalling = {
+                update { it.copy(detail = t("نصب سرویس لنترن (یک بار؛ ویندوز اجازهٔ مدیر می‌خواهد)…", "Installing the Lantern service (once; Windows asks for admin)…")) }
+            },
+            onUpdating = {
+                update { it.copy(detail = t("به‌روزرسانی سرویس لنترن (یک بار؛ ویندوز اجازهٔ مدیر می‌خواهد)…", "Updating the Lantern service (once; Windows asks for admin)…")) }
+            },
+        )
         if (d != null) {
             return if (d == "cancelled") t("برای لنترن اجازهٔ مدیر لازم است", "Lantern needs administrator permission once")
             else t("سرویس لنترن در دسترس نیست: ", "The Lantern service is unavailable: ") + d
         }
+        LanternLogTail.start()
+
+        // A tunnel left up from before is taken down so the new settings apply from scratch.
+        if (LanternService.status()?.status == "connected") LanternService.disconnect()
+
+        val skew = InternetCheck.clockSkewSeconds()
+        AppLog.write("lantern connect: service ${LanternService.installedVersion()} (bundled ${LanternService.bundledVersion()}), clock skew ${skew ?: "?"}s")
+
+        // Hand the daemon this PC's IANA time zone + locale, as Lantern's own Windows app and our
+        // Android app do; without them Lantern's servers may take an Iranian user for a US one.
+        val tz = LanternService.deviceTimeZone()
+        val loc = LanternService.deviceLocale(tz)
+        val before = LanternService.identity()
+        val changed = tz.isNotBlank() && (before == null || before.timeZone != tz || before.locale != loc)
+        if (changed) {
+            update { it.copy(detail = t("ارسال منطقهٔ زمانی و زبان به لنترن…", "Sending your time zone and language to Lantern…")) }
+            val after = LanternService.identity(tz, loc)
+            AppLog.write("lantern identity: before=$before set tz=$tz locale=$loc -> $after")
+        } else {
+            AppLog.write("lantern identity: $before (device tz=$tz locale=$loc)")
+        }
+        if (changed || !lanternConfigRefreshed) {
+            update { it.copy(detail = t("دریافت فهرست تازهٔ سرورهای لنترن…", "Getting a fresh Lantern server list…")) }
+            val err = LanternService.updateConfig(timeoutSec = 60)
+            AppLog.write("lantern update-config: ${err ?: "ok"}; country now ${LanternService.identity()?.country}")
+            if (err == null) {
+                lanternConfigRefreshed = true
+                if (changed) LanternService.clearTunnelCache()
+            }
+        }
+
         update { it.copy(detail = t("در حال اتصال به لنترن…", "Connecting to Lantern…")) }
         LanternService.connect()?.let { return t("لنترن وصل نشد: ", "Lantern did not connect: ") + it }
+        var st: LanternService.Status? = null
         val deadline = System.currentTimeMillis() + 60_000
         while (System.currentTimeMillis() < deadline) {
-            val st = LanternService.status()
-            if (st?.status == "connected") {
-                applyLanternStatus(st)
-                return null
+            st = LanternService.status()
+            if (st?.status == "connected") break
+            if (st?.status == "error") {
+                LanternService.disconnect()
+                return t("لنترن خطا داد", "Lantern reported an error")
             }
-            if (st?.status == "error") return t("لنترن خطا داد", "Lantern reported an error")
             delay(1500)
         }
+        val up = st?.takeIf { it.status == "connected" }
+        if (up == null) {
+            LanternService.disconnect()
+            return t("اتصال لنترن در زمان مقرر برقرار نشد", "Lantern did not connect in time")
+        }
+
+        // The tunnel is up; make sure traffic really passes before saying "Connected".
+        update { it.copy(detail = t("بررسی اتصال اینترنت…", "Checking the internet connection…")) }
+        var check = InternetCheck.check(15_000)
+        AppLog.write("lantern internet check (server ${up.server}): ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.url} ${check.error}"}")
+        if (check.ok) {
+            applyLanternStatus(up)
+            return null
+        }
+
+        // Like the Android app's first-connect stabilizer: try the best-measured other servers.
+        val tags = LanternService.serverTags(10).filter { it != up.server && it != "auto" }.take(3)
+        for ((i, tag) in tags.withIndex()) {
+            update { it.copy(detail = t("امتحان سرور دیگری از لنترن (${i + 1}/${tags.size})…", "Trying another Lantern server (${i + 1}/${tags.size})…")) }
+            val err = LanternService.connect(tag)
+            if (err != null) {
+                AppLog.write("lantern connect $tag failed: $err")
+                continue
+            }
+            delay(1500)
+            check = InternetCheck.check(10_000)
+            AppLog.write("lantern internet check (server $tag): ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.url} ${check.error}"}")
+            if (check.ok) {
+                LanternService.status()?.let { applyLanternStatus(it) }
+                update { it.copy(notice = t("لنترن با سرور دیگری وصل شد.", "Lantern connected through another server.")) }
+                return null
+            }
+        }
+
         LanternService.disconnect()
-        return t("اتصال لنترن در زمان مقرر برقرار نشد", "Lantern did not connect in time")
+        val clockHint = if (skew != null && kotlin.math.abs(skew) > 120) {
+            val min = (kotlin.math.abs(skew) + 30) / 60
+            t(
+                "\nساعت ویندوز حدود $min دقیقه اشتباه است؛ از Settings › Time & language › Date & time گزینهٔ «Sync now» را بزنید.",
+                "\nYour Windows clock is off by about $min min; fix it in Settings › Time & language › Date & time › Sync now.",
+            )
+        } else ""
+        return t(
+            "لنترن وصل شد ولی اینترنت از آن رد نشد، برای همین قطع شد. چند دقیقه بعد دوباره امتحان کنید یا از روش موزیلا استفاده کنید. اگر ادامه داشت، در تنظیمات «ذخیره‌ی لاگ‌ها» را بزنید و فایل را برای ما بفرستید.",
+            "Lantern connected, but no internet traffic got through, so it was disconnected. Try again in a few minutes or use Mozilla. If it keeps happening, use Settings → Save logs and send us the file.",
+        ) + clockHint
     }
 
     private fun applyLanternStatus(st: LanternService.Status) {
@@ -321,6 +443,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         shutDown = true
         poller?.cancel()
         if (activeMethod == MethodId.LANTERN) LanternService.disconnectBlocking()
+        LanternLogTail.stop()
         MozillaCore.shutdown()
     }
 }

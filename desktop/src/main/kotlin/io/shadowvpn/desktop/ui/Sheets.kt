@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.shadowvpn.desktop.engine.AppSettings
+import io.shadowvpn.desktop.engine.LogExporter
 import io.shadowvpn.desktop.engine.MethodId
 import io.shadowvpn.desktop.engine.Methods
 import io.shadowvpn.desktop.engine.MozillaCore
@@ -337,7 +338,10 @@ fun MozillaAccountsSheet(
     }
 }
 
-/** Settings: language, accent, Mozilla connection mode, about. */
+/** The Windows app's version (keep in step with build.gradle.kts and the workflow's APP_VERSION). */
+const val APP_VERSION = "1.0.2"
+
+/** Settings: language, accent, Mozilla connection mode, save logs, about. */
 @Composable
 fun SettingsSheet(
     visible: Boolean,
@@ -347,6 +351,9 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     var mode by remember { mutableStateOf(AppSettings.mozillaMode) }
+    var savingLogs by remember { mutableStateOf(false) }
+    var logsMessage by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     ShadowSheet(visible, onDismiss, if (fa) "تنظیمات" else "Settings") {
         val a1 = ShadowStyle.accent1
         SectionTitle(if (fa) "زبان" else "Language")
@@ -380,8 +387,32 @@ fun SettingsSheet(
             color = ShadowStyle.TextMuted, fontSize = 11.sp,
         )
         Spacer(Modifier.height(14.dp))
+        SectionTitle(if (fa) "عیب‌یابی" else "Troubleshooting")
+        ActionPill(
+            label = if (savingLogs) (if (fa) "در حال ذخیره…" else "Saving…") else "ذخیره‌ی لاگ‌ها / Save logs",
+            color = a1,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !savingLogs,
+        ) {
+            savingLogs = true
+            logsMessage = ""
+            scope.launch {
+                val r = runCatching { LogExporter.export(APP_VERSION, fa) }
+                logsMessage = r.getOrNull()?.message ?: ((if (fa) "ذخیره نشد: " else "Not saved: ") + (r.exceptionOrNull()?.message ?: ""))
+                savingLogs = false
+            }
+        }
+        Text(
+            if (logsMessage.isNotBlank()) logsMessage
+            else if (fa) "یک فایل zip از لاگ‌های برنامه و لنترن روی دسکتاپ می‌سازد (برای لاگ‌های سرویس لنترن ویندوز اجازهٔ مدیر می‌خواهد)."
+            else "Puts a zip of the app and Lantern logs on your Desktop (Windows asks for admin for the Lantern service logs).",
+            color = if (logsMessage.isNotBlank()) ShadowStyle.TextSecondary else ShadowStyle.TextMuted,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Spacer(Modifier.height(14.dp))
         SectionTitle(if (fa) "درباره" else "About")
-        Text("Shadow VPN for Windows 1.0.1", color = ShadowStyle.TextSecondary, fontSize = 12.sp)
+        Text("Shadow VPN for Windows $APP_VERSION", color = ShadowStyle.TextSecondary, fontSize = 12.sp)
         Text(
             if (fa) "پروتون روی ویندوز به‌زودی اضافه می‌شود." else "Proton for Windows is coming soon.",
             color = ShadowStyle.TextMuted, fontSize = 11.sp,
