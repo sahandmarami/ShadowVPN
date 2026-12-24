@@ -22,4 +22,4 @@ packaging; they end up next to `ShadowVPN.exe` (Compose `appResourcesRootDir`).
 gradle packageExe packageMsi createDistributable   # Gradle 8.11.1, JDK 21
 ```
 
-App data: `%LOCALAPPDATA%\ShadowVPN` (settings, Mozilla core data/accounts, logs).
+App data: `%APPDATA%\ShadowVPN` (settings, Mozilla core data/accounts, logs).

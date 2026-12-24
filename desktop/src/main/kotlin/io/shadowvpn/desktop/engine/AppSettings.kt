@@ -3,11 +3,15 @@ package io.shadowvpn.desktop.engine
 import java.io.File
 import java.util.Properties
 
-/** Where Shadow VPN keeps its own files: %LOCALAPPDATA%\ShadowVPN (or ~/.shadowvpn elsewhere). */
+/**
+ * Where Shadow VPN keeps its own files: %APPDATA%\ShadowVPN (or ~/.shadowvpn elsewhere).
+ * Not %LOCALAPPDATA%\ShadowVPN: that is where the per-user installer puts the program, and an
+ * update or uninstall must not touch the user's accounts and settings.
+ */
 object AppPaths {
     val home: File by lazy {
-        val local = System.getenv("LOCALAPPDATA")
-        val dir = if (!local.isNullOrBlank()) File(local, "ShadowVPN") else File(System.getProperty("user.home"), ".shadowvpn")
+        val roaming = System.getenv("APPDATA")
+        val dir = if (!roaming.isNullOrBlank()) File(roaming, "ShadowVPN") else File(System.getProperty("user.home"), ".shadowvpn")
         dir.apply { mkdirs() }
     }
     val logs: File get() = File(home, "logs").apply { mkdirs() }
