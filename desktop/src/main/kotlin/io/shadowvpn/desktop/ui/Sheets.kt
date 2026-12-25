@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,7 +87,23 @@ fun ShadowSheet(
             Spacer(Modifier.height(12.dp))
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ShadowStyle.TextPrimary)
             Spacer(Modifier.height(12.dp))
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), content = content)
+            // A visible scrollbar on the side so long lists can be dragged with the mouse.
+            val scroll = rememberScrollState()
+            Box(Modifier.weight(1f, fill = false)) {
+                Column(modifier = Modifier.padding(end = 10.dp).verticalScroll(scroll), content = content)
+                androidx.compose.foundation.VerticalScrollbar(
+                    adapter = androidx.compose.foundation.rememberScrollbarAdapter(scroll),
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                    style = androidx.compose.foundation.ScrollbarStyle(
+                        minimalHeight = 36.dp,
+                        thickness = 6.dp,
+                        shape = RoundedCornerShape(3.dp),
+                        hoverDurationMillis = 200,
+                        unhoverColor = Color.White.copy(alpha = 0.22f),
+                        hoverColor = ShadowStyle.accent1.copy(alpha = 0.75f),
+                    ),
+                )
+            }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -137,6 +154,9 @@ fun MethodSheet(
     onOpenAccounts: () -> Unit,
     onOpenServers: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenLanternServers: () -> Unit = {},
+    onOpenV2Ray: () -> Unit = {},
+    v2rayCount: Int = 0,
 ) {
     ShadowSheet(visible, onDismiss, if (fa) "روش اتصال" else "Connection method") {
         val a1 = ShadowStyle.accent1
@@ -159,7 +179,7 @@ fun MethodSheet(
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(bitmap = rememberBitmap(m.icon), contentDescription = null, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)))
+                Image(bitmap = rememberBitmap(m.icon), contentDescription = null, modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -194,6 +214,19 @@ fun MethodSheet(
                 )
                 ActionPill(label = if (fa) "سرورها" else "Servers", color = a2, modifier = Modifier.weight(1f), onClick = onOpenServers)
             }
+        }
+        if (selected == MethodId.LANTERN) {
+            Spacer(Modifier.height(8.dp))
+            ActionPill(label = if (fa) "سرورهای لنترن" else "Lantern servers", color = a2, modifier = Modifier.fillMaxWidth(), onClick = onOpenLanternServers)
+        }
+        if (selected == MethodId.V2RAY) {
+            Spacer(Modifier.height(8.dp))
+            ActionPill(
+                label = (if (fa) "کانفیگ‌های V2Ray" else "V2Ray configs") + if (v2rayCount > 0) " ($v2rayCount)" else "",
+                color = a2,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenV2Ray,
+            )
         }
     }
 }
@@ -235,14 +268,15 @@ fun MozillaServersSheet(
                     .background(ShadowStyle.CardFill.copy(alpha = 0.8f))
                     .border(1.dp, if (isSel) a1.copy(alpha = 0.7f) else ShadowStyle.CardBorder, RoundedCornerShape(14.dp))
                     .clickable { onPick(code); onDismiss() }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    if (code.length == 2) code.uppercase(Locale.ROOT) else "★",
-                    color = a1, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(30.dp),
-                )
+                if (code.length == 2) {
+                    CountryFlag(code, Modifier.width(30.dp))
+                } else {
+                    Text("★", color = a1, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp))
+                }
+                Spacer(Modifier.width(6.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, color = ShadowStyle.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     if (sub.isNotBlank()) Text(sub, color = ShadowStyle.TextSecondary, fontSize = 11.sp)
@@ -339,7 +373,7 @@ fun MozillaAccountsSheet(
 }
 
 /** The Windows app's version (keep in step with build.gradle.kts and the workflow's APP_VERSION). */
-const val APP_VERSION = "1.0.2"
+const val APP_VERSION = "1.0.3"
 
 /** Settings: language, accent, Mozilla connection mode, save logs, about. */
 @Composable

@@ -11,10 +11,11 @@ import java.time.Duration
 
 /** The public IP and its country (same public sources as the Android app). */
 object PublicIp {
-    private val http: HttpClient = HttpClient.newBuilder()
+    private val direct: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(6))
         .followRedirects(HttpClient.Redirect.NORMAL)
         .build()
+    private var http: HttpClient = direct
 
     private fun get(url: String): String? = runCatching {
         val req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8))
@@ -23,7 +24,13 @@ object PublicIp {
         if (r.statusCode() in 200..299) r.body() else null
     }.getOrNull()
 
-    suspend fun lookup(): IpView? = withContext(Dispatchers.IO) {
+    /** [proxy] = look up through a local proxy (the V2Ray method's port). */
+    suspend fun lookup(proxy: java.net.InetSocketAddress? = null): IpView? = withContext(Dispatchers.IO) {
+        http = if (proxy == null) direct else HttpClient.newBuilder()
+            .proxy(java.net.ProxySelector.of(proxy))
+            .connectTimeout(Duration.ofSeconds(8))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build()
         get("https://api.ip.sb/geoip")?.let { body ->
             runCatching {
                 val j = JSONObject(body)

@@ -4,6 +4,7 @@ object MethodId {
     const val MOZILLA = "mozilla"
     const val LANTERN = "lantern"
     const val PROTON = "proton"
+    const val V2RAY = "v2ray"
 }
 
 data class MethodInfo(
@@ -32,6 +33,12 @@ val Methods = listOf(
         "شبکهٔ ضدفیلتر لنترن، بدون نیاز به حساب",
         "Lantern's anti-censorship network, no account needed",
         "drawable/ic_method_lantern.png", true,
+    ),
+    MethodInfo(
+        MethodId.V2RAY, "V2Ray", "V2Ray",
+        "کانفیگ‌های خودتان (vless، vmess، trojan، ss، hy2) با هستهٔ sing-box",
+        "Your own configs (vless, vmess, trojan, ss, hy2) on the sing-box core",
+        "drawable/ic_method_v2ray.png", true,
     ),
     MethodInfo(
         MethodId.PROTON, "پروتون", "Proton",

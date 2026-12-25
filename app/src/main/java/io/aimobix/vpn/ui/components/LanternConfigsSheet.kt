@@ -104,6 +104,9 @@ fun LanternConfigsSheet(
     copy: AimobixCopy,
     isProtonMode: Boolean = false,
     isMozillaMode: Boolean = false,
+    isV2RayMode: Boolean = false,
+    onAddConfig: (() -> Unit)? = null,
+    onDeleteConfig: ((String) -> Unit)? = null,
     activeConfigTag: String = "",
     onSelectConfig: (String) -> Unit,
     onSelectAutoConfig: ((String) -> Unit)? = null,
@@ -238,17 +241,15 @@ fun LanternConfigsSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
-                .padding(start = 10.dp, end = 10.dp, bottom = 102.dp, top = 58.dp),
+                .padding(top = 64.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 620.dp)
                     .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
                     .glassSurface(
-                        shape = RoundedCornerShape(30.dp),
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                         topAlpha = 0.14f,
                         bottomAlpha = 0.05f,
                         borderTopAlpha = 0.40f,
@@ -287,7 +288,8 @@ fun LanternConfigsSheet(
                         indication = null,
                         onClick = {},
                     )
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             ) {
                 // Drag handle
                 Box(
@@ -314,7 +316,12 @@ fun LanternConfigsSheet(
                         ConfigsGlassBadge(size = 32.dp, isActive = isTesting || configs.any { it.delayMs > 0 })
                         Column {
                             Text(
-                                text = if (isProtonMode) copy.protonConfigsTitle else copy.configsSheetTitle,
+                                text = when {
+                                    isProtonMode -> copy.protonConfigsTitle
+                                    isMozillaMode -> if (copy.protonFilterAll == "همه") "سرورهای موزیلا" else "Mozilla locations"
+                                    isV2RayMode -> if (copy.protonFilterAll == "همه") "کانفیگ‌های V2Ray" else "V2Ray configs"
+                                    else -> copy.configsSheetTitle
+                                },
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AimobixColors.TextPrimary,
@@ -325,6 +332,8 @@ fun LanternConfigsSheet(
                                 text = when {
                                     isTesting -> copy.configsTesting
                                     isProtonMode -> "WireGuard • OpenVPN UDP • OpenVPN TCP"
+                                    isMozillaMode -> if (copy.protonFilterAll == "همه") "${configs.count { !it.isAuto }} موقعیت" else "${configs.count { !it.isAuto }} locations"
+                                    isV2RayMode -> if (copy.protonFilterAll == "همه") "${configs.size} کانفیگ" else "${configs.size} configs"
                                     else -> "${lanternGroups.size} • ${configs.size} ${copy.configsEndpointsLabel}"
                                 },
                                 fontSize = 10.sp,
@@ -339,6 +348,23 @@ fun LanternConfigsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (isV2RayMode && onAddConfig != null) {
+                            Text(
+                                text = if (copy.protonFilterAll == "همه") "+ افزودن" else "+ Add",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AimobixColors.ConnectedGreen,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(AimobixColors.ConnectedGreen.copy(alpha = 0.18f))
+                                    .border(0.8.dp, AimobixColors.ConnectedGreen.copy(alpha = 0.55f), RoundedCornerShape(percent = 50))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onAddConfig()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .glassSurface(
@@ -363,7 +389,9 @@ fun LanternConfigsSheet(
                             }
                             if (!isProtonMode) {
                                 Text(
-                                    text = if (isTesting) copy.updatingLabel else copy.updateLabel,
+                                    text = if (isV2RayMode) {
+                                        if (copy.protonFilterAll == "همه") (if (isTesting) "در حال تست" else "تست همه") else (if (isTesting) "Testing" else "Test all")
+                                    } else if (isTesting) copy.updatingLabel else copy.updateLabel,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = AimobixColors.AmberGold,
@@ -603,6 +631,10 @@ fun LanternConfigsSheet(
                             if (copy.protonFilterAll == "همه")
                                 "موزیلا کشور را انتخاب می‌کند، نه شهر دقیق؛ تغییر سرور در اتصال بعدی اعمال می‌شود."
                             else "Mozilla selects a country, not a specific city; changes apply on reconnect."
+                        } else if (isV2RayMode) {
+                            if (copy.protonFilterAll == "همه")
+                                "لینک vless / vmess / trojan / ss / hy2 یا لینک اشتراک را اضافه کنید. برای حذف، روی کانفیگ نگه دارید."
+                            else "Add a vless / vmess / trojan / ss / hy2 link or a subscription URL. Long-press a config to delete it."
                         } else copy.configsUpdateHint,
                         fontSize = 10.5.sp,
                         color = AimobixColors.TextSecondary.copy(alpha = 0.86f),
@@ -627,7 +659,7 @@ fun LanternConfigsSheet(
                     ProtonProtocol.OPENVPN_TCP.key -> ProtonProtocol.OPENVPN_TCP.badge
                     else -> copy.protonFilterAll
                 }
-                ServerConfigRow(
+                if (!isV2RayMode) ServerConfigRow(
                     flag = "✨",
                     title = copy.configsAutoTitle,
                     subtitle = if (isProtonMode) {
@@ -731,7 +763,7 @@ fun LanternConfigsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f, fill = false),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             items(countryGroups, key = { "pcc_${it.first.first}" }) { (groupTriple, hasSelected) ->
                                 val (countryName, cc, nodesInCountry) = groupTriple
@@ -969,7 +1001,11 @@ fun LanternConfigsSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (isTesting) copy.configsTesting else copy.configsEmpty,
+                                text = when {
+                                    isTesting -> copy.configsTesting
+                                    isV2RayMode -> if (copy.protonFilterAll == "همه") "هنوز کانفیگی اضافه نشده؛ «+ افزودن» را بزنید." else "No configs yet; tap “+ Add”."
+                                    else -> copy.configsEmpty
+                                },
                                 fontSize = 12.5.sp,
                                 color = AimobixColors.TextSecondary,
                             )
@@ -979,7 +1015,7 @@ fun LanternConfigsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f, fill = false),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             items(lanternGroups, key = { "loc_${it.key}" }) { group ->
                                 LocationGroupItem(
@@ -1017,18 +1053,19 @@ fun LanternConfigsSheet(
                                 }
                                 items(nonLanternNodes, key = { "other_${it.tag}" }) { node ->
                                     val title = when {
+                                        isV2RayMode -> node.serverName.ifBlank { node.tag }
                                         node.city.isNotBlank() && node.country.isNotBlank() -> "${node.city}, ${node.country}"
                                         node.country.isNotBlank() -> node.country
                                         node.city.isNotBlank() -> node.city
                                         else -> node.tag
                                     }
-                                    val sub = if (isMozillaMode) "" else listOfNotNull(
+                                    val sub = if (isMozillaMode) "" else if (isV2RayMode) "${node.serverHost}:${node.serverPort}" else listOfNotNull(
                                         node.type.takeIf { it.isNotBlank() }?.uppercase(),
                                         node.serverHost.takeIf { it.isNotBlank() },
                                     ).joinToString(" • ").ifBlank { node.tag }
                                     Column(modifier = Modifier.animateItem()) {
                                         ServerConfigRow(
-                                            flag = LanternServers.countryFlag(node.countryCode),
+                                            flag = if (isV2RayMode) "⚡" else LanternServers.countryFlag(node.countryCode),
                                             title = title,
                                             subtitle = sub,
                                             // Real protocol label beside every non-Lantern
@@ -1046,6 +1083,10 @@ fun LanternConfigsSheet(
                                             onToggleExpand = null,
                                             onTestSingle = onTestSingle?.let { test -> { test(node.tag) } },
                                             isSingleTesting = node.isTesting || node.tag in testingTags,
+                                            onLongClick = if (isV2RayMode && onDeleteConfig != null) ({
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onDeleteConfig(node.tag)
+                                            }) else null,
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSelectConfig(node.tag)
@@ -1289,7 +1330,7 @@ private fun ServerConfigRow(
             .animateContentSize(tween(180, easing = FastOutSlowInEasing))
             .fillMaxWidth()
             .glassSurface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(13.dp),
                 topAlpha = if (selected || active) 0.16f else 0.08f,
                 bottomAlpha = if (selected || active) 0.06f else 0.02f,
                 borderTopAlpha = if (selected || active) 0.48f else 0.20f,
@@ -1303,8 +1344,7 @@ private fun ServerConfigRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 9.dp, vertical = 6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1317,13 +1357,13 @@ private fun ServerConfigRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.08f))
                         .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = flag, fontSize = 15.sp, color = AimobixColors.TextPrimary)
+                    Text(text = flag, fontSize = 13.sp, color = AimobixColors.TextPrimary)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1382,29 +1422,10 @@ private fun ServerConfigRow(
                 }
             }
 
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .padding(start = 6.dp)
-                        .size(19.dp)
-                        .clip(CircleShape)
-                        .background(AimobixColors.ConnectedGreen),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_ui_check),
-                        contentDescription = copy.active,
-                        tint = Color.Black,
-                        modifier = Modifier.size(11.dp),
-                    )
-                }
-            }
-        }
-
-        // Action row right inside each config item: real ping badge | Test | Expand
+        // Ping badge | Test | Expand, on the same line as the name (compact rows).
         if (!isAutoRow && (statusText.isNotEmpty() || onTestSingle != null || onExportOvpn != null || onToggleExpand != null)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.padding(start = 6.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1490,6 +1511,25 @@ private fun ServerConfigRow(
                             .background(Color.White.copy(alpha = 0.08f))
                             .clickable(onClick = onToggleExpand)
                             .padding(horizontal = 7.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .size(19.dp)
+                        .clip(CircleShape)
+                        .background(AimobixColors.ConnectedGreen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_ui_check),
+                        contentDescription = copy.active,
+                        tint = Color.Black,
+                        modifier = Modifier.size(11.dp),
                     )
                 }
             }

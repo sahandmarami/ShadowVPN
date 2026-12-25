@@ -149,6 +149,51 @@ object LanternService {
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("tag")?.takeIf { t -> t.isNotBlank() } }
     }
 
+    data class Server(val tag: String, val type: String, val city: String, val country: String, val countryCode: String, val latencyMs: Long)
+
+    /** Every server with its location and last latency (`lantern servers list --latency --json`). */
+    suspend fun servers(limit: Int = 80): List<Server> {
+        val r = runCatching { cli("servers", "list", "--latency", "--json", "--limit", limit.toString(), timeoutSec = 40) }.getOrNull()
+            ?: return emptyList()
+        if (r.code != 0) return emptyList()
+        val i = r.out.indexOf('[')
+        if (i < 0) return emptyList()
+        val arr = runCatching { JSONArray(r.out.substring(i)) }.getOrNull() ?: return emptyList()
+        fun JSONObject.str(vararg keys: String): String = keys.firstNotNullOfOrNull { k -> optString(k).takeIf { it.isNotBlank() } }.orEmpty()
+        // The latency sits somewhere in selection_history; take the first positive number named like one.
+        fun latencyIn(o: Any?): Long {
+            when (o) {
+                is JSONObject -> {
+                    for (k in o.keySet()) {
+                        val v = o.opt(k)
+                        val lk = k.lowercase()
+                        if ((lk.contains("latency") || lk.contains("delay") || lk == "rtt") && v is Number && v.toLong() > 0) {
+                            val n = v.toLong()
+                            // Go durations are nanoseconds.
+                            return if (n > 10_000_000) n / 1_000_000 else n
+                        }
+                    }
+                    for (k in o.keySet()) latencyIn(o.opt(k)).takeIf { it > 0 }?.let { return it }
+                }
+                is JSONArray -> for (j in 0 until o.length()) latencyIn(o.opt(j)).takeIf { it > 0 }?.let { return it }
+            }
+            return 0
+        }
+        return (0 until arr.length()).mapNotNull { idx ->
+            val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+            val tag = o.optString("tag").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val loc = o.optJSONObject("location") ?: JSONObject()
+            Server(
+                tag = tag,
+                type = o.optString("type"),
+                city = loc.str("city", "City"),
+                country = loc.str("country", "Country"),
+                countryCode = loc.str("country_code", "countryCode", "CountryCode", "cc").uppercase(),
+                latencyMs = latencyIn(o.opt("selection_history")),
+            )
+        }
+    }
+
     // ------------------------------------------------------------ service
 
     /**

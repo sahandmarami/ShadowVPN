@@ -53,3 +53,17 @@ retain attribution notices for both **Aimobix** (`NOTICE`) and upstream componen
 - Source: https://github.com/rastikerdar/vazirmatn
 - Copyright 2015 The Vazirmatn Project Authors
 - License: SIL Open Font License 1.1 — full text in `docs/licenses/Vazirmatn-OFL.txt`
+
+## sing-box (V2Ray method)
+
+- Android: the official release binaries `sing-box-1.14.11-android-arm64` / `-android-arm`, shipped
+  unmodified as `lib/<abi>/libsingbox.so` (an executable run as a separate process). Windows:
+  `sing-box.exe` from `sing-box-1.14.11-windows-amd64.zip`, shipped next to the app. Both pinned by SHA-256.
+- Source: https://github.com/SagerNet/sing-box (tag v1.14.11)
+- Copyright SagerNet / nekohasekai and contributors
+- License: GNU General Public License v3.0 or later. The complete corresponding source is the
+  upstream tag above; Shadow VPN's own source is public in this repository.
+
+## Country flags (Windows)
+
+- Files: `desktop/src/main/resources/flags/*.png`, from https://flagcdn.com (flag images are in the public domain).

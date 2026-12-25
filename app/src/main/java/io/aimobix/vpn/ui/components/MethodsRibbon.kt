@@ -141,8 +141,7 @@ fun MethodsRibbon(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
-                .padding(start = 14.dp, end = 14.dp, bottom = 104.dp),
+                .padding(top = 64.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Column(
@@ -152,7 +151,7 @@ fun MethodsRibbon(
                         translationY = dragOffsetY.value.coerceAtLeast(0f)
                     }
                     .glassSurface(
-                        shape = RoundedCornerShape(30.dp),
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                         topAlpha = 0.14f,
                         bottomAlpha = 0.05f,
                         borderTopAlpha = 0.40f,
@@ -191,7 +190,8 @@ fun MethodsRibbon(
                         indication = null,
                         onClick = {},
                     )
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -236,7 +236,7 @@ fun MethodsRibbon(
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     methods.forEach { method ->
                         val isSelected = method.id == selectedMethodId
@@ -280,7 +280,7 @@ fun MethodsRibbon(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelectMethod(method.id)
                                 }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -288,15 +288,11 @@ fun MethodsRibbon(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                when (method.id) {
-            "proton" -> ProtonGlassBadge(size = 40.dp)
-            "mozilla" -> MozillaGlassBadge(size = 40.dp)
-            else -> LanternGlassBadge(size = 40.dp)
-        }
+                                MethodBadge(method.id, size = 34.dp)
                                 // STRICT single-language method name ONLY (zero subtitles/tags/badges)
                                 Text(
                                     text = method.localizedName(language),
-                                    fontSize = 16.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = AimobixColors.TextPrimary,
                                 )

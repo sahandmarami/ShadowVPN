@@ -55,6 +55,8 @@ import io.shadowvpn.desktop.ui.MozillaSignInDialog
 import io.shadowvpn.desktop.ui.Res
 import io.shadowvpn.desktop.ui.SHADOW_VPN_GITHUB_URL
 import io.shadowvpn.desktop.ui.SettingsSheet
+import io.shadowvpn.desktop.ui.V2RaySheet
+import io.shadowvpn.desktop.ui.LanternServersSheet
 import io.shadowvpn.desktop.ui.ShadowBackdrop
 import kotlinx.coroutines.launch
 import java.awt.Desktop
@@ -157,11 +159,19 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
     var showAccounts by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showSignIn by remember { mutableStateOf(false) }
+    var showV2Ray by remember { mutableStateOf(false) }
+    var showLanternServers by remember { mutableStateOf(false) }
     val ui = controller.ui
 
     LaunchedEffect(Unit) {
         controller.start()
         controller.refreshIp()
+    }
+    LaunchedEffect(controller.wantsV2RayConfigs) {
+        if (controller.wantsV2RayConfigs) {
+            showV2Ray = true
+            controller.wantsV2RayConfigs = false
+        }
     }
     LaunchedEffect(controller.wantsMozillaSignIn) {
         if (controller.wantsMozillaSignIn) {
@@ -198,7 +208,12 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                         onToggle = { controller.toggle() },
                         onRefreshIp = { controller.refreshIp() },
                         onOpenServers = {
-                            if (ui.method == MethodId.MOZILLA && (ui.mozillaAccounts ?: 0) > 0) showServers = true else showMethods = true
+                            when {
+                                ui.method == MethodId.MOZILLA && (ui.mozillaAccounts ?: 0) > 0 -> showServers = true
+                                ui.method == MethodId.V2RAY -> showV2Ray = true
+                                ui.method == MethodId.LANTERN -> showLanternServers = true
+                                else -> showMethods = true
+                            }
                         },
                         onOpenMethods = { showMethods = true },
                         onOpenSettings = { showSettings = true },
@@ -241,6 +256,21 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                     onOpenAccounts = { showMethods = false; if ((ui.mozillaAccounts ?: 0) > 0) showAccounts = true else showSignIn = true },
                     onOpenServers = { showMethods = false; showServers = true },
                     onDismiss = { showMethods = false },
+                    onOpenLanternServers = { showMethods = false; showLanternServers = true },
+                    onOpenV2Ray = { showMethods = false; showV2Ray = true },
+                    v2rayCount = remember(showMethods) { io.shadowvpn.desktop.engine.V2RayCore.profiles().size },
+                )
+                V2RaySheet(
+                    visible = showV2Ray,
+                    fa = fa,
+                    onPick = { controller.setV2RayProfile(it) },
+                    onDismiss = { showV2Ray = false },
+                )
+                LanternServersSheet(
+                    visible = showLanternServers,
+                    fa = fa,
+                    onPick = { controller.setLanternServer(it) },
+                    onDismiss = { showLanternServers = false },
                 )
                 MozillaServersSheet(
                     visible = showServers,

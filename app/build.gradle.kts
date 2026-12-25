@@ -27,6 +27,62 @@ val lanternCoreVersion = Regex("\"upstreamReleaseTag\"\\s*:\\s*\"([^\"]+)\"")
     ?.takeIf { it.isNotBlank() }
     ?: "11.0.0"
 
+// ---------------------------------------------------------------------------------------
+// V2Ray method core: the official sing-box release binary for each ABI (GPL-3.0, source at
+// https://github.com/SagerNet/sing-box), pinned by version + SHA-256 and shipped as
+// lib/<abi>/libsingbox.so so Android installs it executable in nativeLibraryDir.
+val singBoxVersion = "1.14.11"
+val singBoxAssets = mapOf(
+    "arm64-v8a" to ("android-arm64" to "04aa5868820357d39117ae30ac895651338947fa8d4b1c200206ece192258406"),
+    "armeabi-v7a" to ("android-arm" to "ab58bbc2946eca4568e846bb1d03d0198c3d895970c8a8f9ef33e46ccbac4720"),
+)
+val singBoxJniDir = layout.buildDirectory.dir("singbox/jniLibs").get().asFile
+
+val fetchSingBox by tasks.registering {
+    description = "Downloads and verifies the sing-box binaries for the V2Ray method"
+    outputs.dir(singBoxJniDir)
+    doLast {
+        singBoxAssets.forEach { (abi, asset) ->
+            val (suffix, sha) = asset
+            val out = File(singBoxJniDir, "$abi/libsingbox.so")
+            if (out.exists() && out.length() > 1_000_000) return@forEach
+            val cache = layout.buildDirectory.dir("singbox/dl").get().asFile.apply { mkdirs() }
+            val archive = File(cache, "sing-box-$singBoxVersion-$suffix.tar.gz")
+            if (!archive.exists()) {
+                val url = "https://github.com/SagerNet/sing-box/releases/download/v$singBoxVersion/sing-box-$singBoxVersion-$suffix.tar.gz"
+                logger.lifecycle("Downloading $url")
+                java.net.URI(url).toURL().openStream().use { input -> archive.outputStream().use { input.copyTo(it) } }
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            archive.inputStream().use { input ->
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actual != sha) {
+                archive.delete()
+                throw GradleException("sing-box $suffix checksum mismatch: $actual")
+            }
+            out.parentFile.mkdirs()
+            copy {
+                from(tarTree(resources.gzip(archive))) {
+                    include("**/sing-box")
+                    eachFile { path = "libsingbox.so" }
+                    includeEmptyDirs = false
+                }
+                into(out.parentFile)
+            }
+            check(out.exists()) { "sing-box binary missing after extracting $archive" }
+            out.setExecutable(true, false)
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchSingBox) }
+
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
@@ -64,7 +120,7 @@ android {
         targetSdk = 36
         versionCode = shadowVersionCode
         // Keep the user-facing version clean; versionCode still increases for updates.
-        versionName = "1.0.1"
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -114,6 +170,8 @@ android {
 
     sourceSets {
         getByName("main") {
+            // V2Ray method: sing-box release binaries, fetched by fetchSingBox (below).
+            jniLibs.srcDir(singBoxJniDir)
             java.srcDir(if (hasLanternAar) "src/lanternFull/java" else "src/lanternPreview/java")
         java.srcDir(if (hasMozillaCoreAar) "src/mozillaCore/java" else "src/mozillaPreview/java")
         }
@@ -173,6 +231,8 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // sing-box is an executable, not a JNI library: ship it byte for byte.
+            keepDebugSymbols += "**/libsingbox.so"
             excludes += listOf("**/x86/**", "**/x86_64/**", "**/mips/**", "**/mips64/**")
         }
         resources {

@@ -160,17 +160,15 @@ fun MethodSettingsSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = 104.dp, top = 72.dp),
+                .padding(top = 72.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 580.dp)
                     .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
                     .glassSurface(
-                        shape = RoundedCornerShape(30.dp),
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                         topAlpha = 0.14f,
                         bottomAlpha = 0.05f,
                         borderTopAlpha = 0.40f,
@@ -203,7 +201,8 @@ fun MethodSettingsSheet(
                         indication = null,
                         onClick = {},
                     )
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Box(
                     modifier = Modifier

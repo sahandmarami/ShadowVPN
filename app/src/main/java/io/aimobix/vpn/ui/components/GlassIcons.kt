@@ -757,3 +757,27 @@ private fun DrawScope.drawLanguageGlyph() {
         cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
     )
 }
+
+/** Shadow VPN V2Ray method icon: the user's neon V2Ray-file artwork. */
+@Composable
+fun V2RayGlassBadge(size: Dp = 38.dp) {
+    Image(
+        painter = painterResource(io.aimobix.vpn.R.drawable.ic_method_v2ray),
+        contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(percent = 20)),
+    )
+}
+
+/** The neon tile for a method id (Mozilla, Lantern, Proton, V2Ray). */
+@Composable
+fun MethodBadge(methodId: String, size: Dp = 38.dp) {
+    when (methodId) {
+        "proton" -> ProtonGlassBadge(size = size)
+        "mozilla" -> MozillaGlassBadge(size = size)
+        "v2ray" -> V2RayGlassBadge(size = size)
+        else -> LanternGlassBadge(size = size)
+    }
+}

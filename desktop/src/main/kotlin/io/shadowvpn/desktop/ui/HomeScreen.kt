@@ -408,7 +408,7 @@ private fun LocationCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
-                // Windows has no flag emoji: a small code badge instead.
+                // Windows has no flag emoji: a bundled flag image (or the code when none).
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -417,12 +417,16 @@ private fun LocationCard(
                         .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = if (hasIp && cc.isNotBlank()) cc.uppercase(Locale.ROOT) else "🌐",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                    )
+                    if (hasIp && cc.length == 2 && flagBitmap(cc) != null) {
+                        CountryFlag(cc)
+                    } else {
+                        Text(
+                            text = if (hasIp && cc.isNotBlank()) cc.uppercase(Locale.ROOT) else "🌐",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                        )
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {

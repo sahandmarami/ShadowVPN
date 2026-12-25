@@ -24,6 +24,9 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
     /** Set when the screen should open the Mozilla sign-in. */
     var wantsMozillaSignIn by mutableStateOf(false)
 
+    /** Set when the screen should open the V2Ray configs sheet (no config yet). */
+    var wantsV2RayConfigs by mutableStateOf(false)
+
     private val lock = Mutex()
     private var poller: Job? = null
     /** The method whose tunnel is (or may be) up right now. */
@@ -39,6 +42,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
     fun start() {
         // Warm up the Mozilla core so accounts / locations are ready, and read the Lantern state.
         scope.launch {
+            // A crash while V2Ray was connected can leave the Windows proxy pointing at a dead port.
+            V2RayCore.clearSystemProxyIfOurs()
             if (ui.method == MethodId.MOZILLA) refreshMozillaAccounts()
             if (LanternService.available()) {
                 val st = LanternService.status()
@@ -98,6 +103,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         val err = when (ui.method) {
             MethodId.MOZILLA -> connectMozilla()
             MethodId.LANTERN -> connectLantern()
+            MethodId.V2RAY -> connectV2Ray()
             else -> t("این روش هنوز روی ویندوز فعال نیست", "This method is not available on Windows yet")
         }
         if (err != null) {
@@ -157,6 +163,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         when (activeMethod ?: ui.method) {
             MethodId.MOZILLA -> runCatching { MozillaCore.power(false) }
             MethodId.LANTERN -> LanternService.disconnect()
+            MethodId.V2RAY -> kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
         }
         activeMethod = null
     }
@@ -171,6 +178,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             AppLog.write("mozilla connect: Lantern was still connected; disconnecting it")
             LanternService.disconnect()
         }
+        if (V2RayCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
         if (!MozillaCore.ensureStarted()) {
             return when (MozillaCore.lastStartError) {
                 "port_in_use" -> t("پورت 10820 دست برنامهٔ دیگری است (مثلاً یک کلاینت دیگر). آن را ببندید و دوباره امتحان کنید.",
@@ -257,6 +265,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         if (!LanternService.available()) return t("موتور لنترن در این نسخه نیست", "The Lantern engine is missing from this build")
         // Two tunnels at once black-hole traffic: make sure Mozilla is off.
         if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (V2RayCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
         update { it.copy(detail = t("در حال آماده‌سازی سرویس لنترن…", "Preparing the Lantern service…")) }
         val d = LanternService.ensureDaemon(
             onInstalling = {
@@ -302,7 +311,15 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         }
 
         update { it.copy(detail = t("در حال اتصال به لنترن…", "Connecting to Lantern…")) }
-        LanternService.connect()?.let { return t("لنترن وصل نشد: ", "Lantern did not connect: ") + it }
+        val chosen = AppSettings.get("lantern_server", "auto")
+        val firstErr = LanternService.connect(chosen)
+        if (firstErr != null && chosen != "auto") {
+            // A server picked earlier may be gone from a fresh list: fall back to Auto.
+            AppLog.write("lantern connect $chosen failed ($firstErr); trying auto")
+            LanternService.connect("auto")?.let { return t("لنترن وصل نشد: ", "Lantern did not connect: ") + it }
+        } else if (firstErr != null) {
+            return t("لنترن وصل نشد: ", "Lantern did not connect: ") + firstErr
+        }
         var st: LanternService.Status? = null
         val deadline = System.currentTimeMillis() + 60_000
         while (System.currentTimeMillis() < deadline) {
@@ -370,6 +387,72 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         }
     }
 
+    // ---------------------------------------------------------------- V2Ray
+
+    /** (time, down total, up total) of the last Clash API reading. */
+    private var v2rayLast: Triple<Long, Long, Long>? = null
+
+    private suspend fun connectV2Ray(): String? {
+        if (!V2RayCore.available()) return t("هستهٔ V2Ray (sing-box) در این نسخه نیست", "The V2Ray core (sing-box) is missing from this build")
+        val profile = V2RayCore.selectedProfile()
+        if (profile == null) {
+            wantsV2RayConfigs = true
+            return t("اول یک کانفیگ V2Ray اضافه کنید", "Add a V2Ray config first")
+        }
+        // Two tunnels at once black-hole traffic: take the others down.
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
+        update { it.copy(detail = t("در حال اجرای هستهٔ V2Ray…", "Starting the V2Ray core…")) }
+        V2RayCore.connect(profile)?.let { err ->
+            AppLog.write("v2ray connect failed: $err")
+            return when {
+                err == "engine_missing" -> t("هستهٔ V2Ray در این نسخه نیست", "The V2Ray core is missing from this build")
+                err.startsWith("unsupported") -> t("این کانفیگ پشتیبانی نمی‌شود: ", "This config is not supported: ") + err.substringAfter(": ")
+                else -> t("هستهٔ V2Ray اجرا نشد: ", "The V2Ray core did not start: ") + err.substringAfter(": ").take(200)
+            }
+        }
+        update { it.copy(detail = t("بررسی اتصال از طریق «${profile.name}»…", "Checking the connection through “${profile.name}”…")) }
+        val check = InternetCheck.check(15_000, V2RayCore.proxyAddress())
+        AppLog.write("v2ray internet check: ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.url} ${check.error}"}")
+        if (!check.ok) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
+            V2RayCore.delays[profile.id] = 0
+            return t(
+                "سرور «${profile.name}» جواب نداد. کانفیگ دیگری انتخاب کنید (در فهرست کانفیگ‌ها «تست همه» را بزنید).",
+                "The server “${profile.name}” did not answer. Pick another config (use “Test all” in the configs list).",
+            )
+        }
+        V2RayCore.delays[profile.id] = check.ms.toInt().coerceAtLeast(1)
+        v2rayLast = null
+        update {
+            it.copy(
+                selectionName = profile.name,
+                notice = t(
+                    "V2Ray روی «پراکسی سیستم» وصل است: مرورگرها و برنامه‌هایی که پراکسی ویندوز را می‌پذیرند از آن رد می‌شوند.",
+                    "V2Ray is connected as the system proxy: browsers and apps that follow the Windows proxy go through it.",
+                ),
+            )
+        }
+        scope.launch {
+            val ip = PublicIp.lookup(V2RayCore.proxyAddress())
+            if (ip != null) update { it.copy(ip = ip) }
+        }
+        return null
+    }
+
+    fun setV2RayProfile(id: String) {
+        V2RayCore.selectedId = id
+        // Switching config while connected reconnects with the new one.
+        if (ui.method == MethodId.V2RAY && ui.phase == Phase.CONNECTED) {
+            scope.launch {
+                lock.withLock {
+                    stopActive()
+                    connectLocked()
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- polling
 
     private fun startPolling(method: String) {
@@ -377,7 +460,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         poller = scope.launch {
             var tick = 0
             while (isActive) {
-                delay(if (method == MethodId.MOZILLA) 1500 else 3000)
+                delay(if (method == MethodId.LANTERN) 3000 else 1500)
                 tick++
                 if (ui.phase != Phase.CONNECTED || activeMethod != method) continue
                 when (method) {
@@ -389,6 +472,27 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                             return@launch
                         }
                         applyMozillaStatus(st)
+                    }
+                    MethodId.V2RAY -> {
+                        if (!V2RayCore.running()) {
+                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("هستهٔ V2Ray متوقف شد", "The V2Ray core stopped")) }
+                            V2RayCore.stopBlocking()
+                            activeMethod = null
+                            return@launch
+                        }
+                        val now = System.currentTimeMillis()
+                        val tot = V2RayCore.totals() ?: continue
+                        val prev = v2rayLast
+                        v2rayLast = Triple(now, tot.first, tot.second)
+                        if (prev != null && now > prev.first) {
+                            val secs = (now - prev.first) / 1000.0
+                            val down = ((tot.first - prev.second).coerceAtLeast(0) / secs).toLong()
+                            val up = ((tot.second - prev.third).coerceAtLeast(0) / secs).toLong()
+                            update {
+                                it.copy(downRate = down, upRate = up, totalBytes = tot.first + tot.second,
+                                    samples = (it.samples + TrafficSample(down, up)).takeLast(36))
+                            }
+                        }
                     }
                     MethodId.LANTERN -> {
                         val tp = LanternService.throughput()
@@ -420,11 +524,30 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 runCatching { MozillaCore.status() }.getOrNull()?.let { applyMozillaStatus(it) }
             } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.LANTERN) {
                 LanternService.status()?.let { applyLanternStatus(it) }
+            } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.V2RAY) {
+                val ip = PublicIp.lookup(V2RayCore.proxyAddress())
+                if (ip != null) update { it.copy(ip = ip) }
             } else {
                 val ip = PublicIp.lookup()
                 update { it.copy(ip = ip ?: IpView()) }
             }
             update { it.copy(ipRefreshing = false) }
+        }
+    }
+
+    fun setLanternServer(tag: String) {
+        AppSettings.set("lantern_server", tag)
+        if (ui.method == MethodId.LANTERN && ui.phase == Phase.CONNECTED) {
+            scope.launch {
+                lock.withLock {
+                    update { it.copy(detail = t("انتقال به سرور انتخاب‌شده…", "Switching to the chosen server…")) }
+                    val err = LanternService.connect(tag)
+                    if (err != null) update { it.copy(notice = t("سرور انتخابی وصل نشد: ", "The chosen server did not connect: ") + err) }
+                    delay(1500)
+                    LanternService.status()?.let { applyLanternStatus(it) }
+                    update { it.copy(detail = "") }
+                }
+            }
         }
     }
 
@@ -443,6 +566,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         shutDown = true
         poller?.cancel()
         if (activeMethod == MethodId.LANTERN) LanternService.disconnectBlocking()
+        V2RayCore.stopBlocking()
         LanternLogTail.stop()
         MozillaCore.shutdown()
     }

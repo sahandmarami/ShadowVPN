@@ -94,6 +94,9 @@ import io.aimobix.vpn.ui.components.LanternConfigsSheet
 import io.aimobix.vpn.ui.components.MethodSettingsSheet
 import io.aimobix.vpn.ui.components.MozillaBrowserSignIn
 import io.aimobix.vpn.ui.components.MozillaAccountsDialog
+import io.aimobix.vpn.ui.components.V2RayAddDialog
+import io.aimobix.vpn.ui.components.V2RayDeleteDialog
+import io.aimobix.vpn.engine.v2ray.V2RayEngine
 import io.aimobix.vpn.ui.components.MozillaSignInDialog
 import io.aimobix.vpn.ui.components.MethodsRibbon
 import io.aimobix.vpn.ui.components.ProtonAccessFlowOverlay
@@ -153,6 +156,8 @@ fun AimobixRoot(
     var configsOpen by remember { mutableStateOf(false) }
     var methodSettingsOpen by remember { mutableStateOf(false) }
     var mozAccountsOpen by remember { mutableStateOf(false) }
+    var v2rayAddOpen by remember { mutableStateOf(false) }
+    var v2rayDeleteTag by remember { mutableStateOf<String?>(null) }
     var mozillaAccountCount by remember { mutableStateOf<Int?>(null) }
     var mozSignInOpen by remember { mutableStateOf(false) }
     var mozBrowserOpen by remember { mutableStateOf(false) }
@@ -733,6 +738,9 @@ fun AimobixRoot(
                 copy = copy,
                 isProtonMode = isProtonSelected,
                 isMozillaMode = activeMethod.id == MozillaEngine.ID,
+                isV2RayMode = activeMethod.id == V2RayEngine.ID,
+                onAddConfig = { v2rayAddOpen = true },
+                onDeleteConfig = { tag -> v2rayDeleteTag = tag },
                 activeConfigTag = if (
                     isProtonSelected && vpnState.phase == ConnectionPhase.CONNECTED &&
                         vpnState.activeMethodId == ProtonEngine.ID
@@ -780,10 +788,12 @@ fun AimobixRoot(
                 },
                 onTestAll = when {
                     isProtonSelected -> { protocolFilter -> AimobixVpnService.testServers(context, ProtonEngine.ID, protocolFilter) }
+                    activeMethod.id == V2RayEngine.ID -> { protocolFilter -> AimobixVpnService.testServers(context, V2RayEngine.ID, protocolFilter) }
                     else -> null
                 },
                 onTestSingle = when {
                     isProtonSelected -> { tag -> AimobixVpnService.testSingleServer(context, ProtonEngine.ID, tag) }
+                    activeMethod.id == V2RayEngine.ID -> { tag -> AimobixVpnService.testSingleServer(context, V2RayEngine.ID, tag) }
                     else -> null
                 },
                 onExportOvpn = if (isProtonSelected) {
@@ -966,6 +976,26 @@ fun AimobixRoot(
                         pendingSettingsRestart = false
                     }
                 },
+            )
+
+            V2RayAddDialog(
+                visible = v2rayAddOpen,
+                language = settings.language,
+                onAdded = { AimobixVpnService.refreshServers(context, V2RayEngine.ID, fetchRemote = false) },
+                onDismiss = { v2rayAddOpen = false },
+            )
+            V2RayDeleteDialog(
+                name = v2rayDeleteTag?.let { tag -> serverConfigs.firstOrNull { it.tag == tag }?.serverName ?: tag },
+                language = settings.language,
+                onConfirm = {
+                    val tag = v2rayDeleteTag
+                    v2rayDeleteTag = null
+                    if (tag != null) {
+                        val engine = MethodRegistry.engineFor(V2RayEngine.ID) as? V2RayEngine
+                        scope.launch { engine?.deleteProfile(context.applicationContext, tag) }
+                    }
+                },
+                onDismiss = { v2rayDeleteTag = null },
             )
 
             MozillaAccountsDialog(

@@ -16,6 +16,8 @@ object MethodRegistry {
         ProtonEngine(),
         // Mozilla: bundled core.aar + hev-socks5-tunnel (preview stub reports unavailable).
         io.aimobix.vpn.mozilla.MozillaEngine(),
+        // V2Ray: the user's own configs on the bundled sing-box core.
+        io.aimobix.vpn.engine.v2ray.V2RayEngine(),
         // DnsScannerEngine temporarily removed from the roster (user request, 2026-12-15):
         // its classes stay in the tree, only the method entry is unregistered.
         // Future methods plug in here seamlessly without modifying UI screens.
