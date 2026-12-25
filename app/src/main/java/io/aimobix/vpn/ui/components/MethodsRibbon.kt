@@ -22,8 +22,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -91,6 +95,9 @@ fun MethodsRibbon(
     protonLoggedIn: Boolean = false,
     onOpenProtonAuth: () -> Unit = {},
     onOpenProtonAccount: () -> Unit = {},
+    showMitmCert: Boolean = false,
+    mitmCertInstalled: Boolean = false,
+    onOpenMitmCert: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -141,8 +148,10 @@ fun MethodsRibbon(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 64.dp),
-            contentAlignment = Alignment.BottomCenter,
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
@@ -151,7 +160,7 @@ fun MethodsRibbon(
                         translationY = dragOffsetY.value.coerceAtLeast(0f)
                     }
                     .glassSurface(
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        shape = RoundedCornerShape(30.dp),
                         topAlpha = 0.14f,
                         bottomAlpha = 0.05f,
                         borderTopAlpha = 0.40f,
@@ -190,8 +199,7 @@ fun MethodsRibbon(
                         indication = null,
                         onClick = {},
                     )
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -235,7 +243,11 @@ fun MethodsRibbon(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // Six methods plus tools can outgrow a small phone: the list scrolls.
+                        .heightIn(max = 430.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     methods.forEach { method ->
@@ -319,7 +331,7 @@ fun MethodsRibbon(
                 }
 
                 val fa = language == AppLanguage.FA
-                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings
+                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings || showMitmCert
                 if (hasTools) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Column(
@@ -349,6 +361,13 @@ fun MethodsRibbon(
                                 title = if (fa) "سرورها و کانفیگ‌ها" else "Servers & configs",
                                 value = if (configCount > 0) configCount.toString() else "",
                                 onClick = onOpenConfigs,
+                            )
+                        }
+                        if (showMitmCert) {
+                            MethodToolRow(
+                                title = if (fa) "گواهی MITM" else "MITM certificate",
+                                value = if (mitmCertInstalled) (if (fa) "نصب شده ✓" else "Installed ✓") else (if (fa) "نصب نشده" else "Not installed"),
+                                onClick = onOpenMitmCert,
                             )
                         }
                         if (showMethodSettings) {

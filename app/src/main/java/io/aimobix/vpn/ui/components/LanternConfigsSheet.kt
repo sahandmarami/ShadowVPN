@@ -1063,7 +1063,9 @@ fun LanternConfigsSheet(
                                         node.type.takeIf { it.isNotBlank() }?.uppercase(),
                                         node.serverHost.takeIf { it.isNotBlank() },
                                     ).joinToString(" • ").ifBlank { node.tag }
-                                    Column(modifier = Modifier.animateItem()) {
+                                    // V2Ray rows re-sort as each delay lands; the placement animation left
+                                    // ghost / doubled rows mid-move, so they snap into place instead.
+                                    Column(modifier = if (isV2RayMode) Modifier else Modifier.animateItem()) {
                                         ServerConfigRow(
                                             flag = if (isV2RayMode) "⚡" else LanternServers.countryFlag(node.countryCode),
                                             title = title,

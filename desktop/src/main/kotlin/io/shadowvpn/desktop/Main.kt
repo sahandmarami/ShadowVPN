@@ -259,6 +259,8 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                     onOpenLanternServers = { showMethods = false; showLanternServers = true },
                     onOpenV2Ray = { showMethods = false; showV2Ray = true },
                     v2rayCount = remember(showMethods) { io.shadowvpn.desktop.engine.V2RayCore.profiles().size },
+                    mitmCa = ui.mitmCa,
+                    onInstallMitmCa = { controller.installMitmCa() },
                 )
                 V2RaySheet(
                     visible = showV2Ray,

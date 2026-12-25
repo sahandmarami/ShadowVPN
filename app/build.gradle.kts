@@ -85,6 +85,98 @@ val fetchSingBox by tasks.registering {
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchSingBox) }
 
+// ---------------------------------------------------------------------------------------
+// Psiphon + MITM method cores, both pinned by SHA-256 and shipped as executables in
+// lib/<abi>/ (lib*.so names so Android installs them executable):
+//  - libpsiphon.so: psiphon-tunnel-core ConsoleClient (GPL-3.0), built from the pinned
+//    upstream commit by .github/workflows/psiphon-core.yml (pre-release psiphon-core-515c936).
+//  - libxray.so: patterniha's Xray-core build v26.12.22 (MPL-2.0, https://github.com/patterniha/Xray-core),
+//    which has the "merge" / "oob" masks the MITM-DomainFronting profile needs; geoip.dat and
+//    geosite.dat from the same release go to assets/mitm/.
+val psiphonBase = "https://github.com/sahandmarami/ShadowVPN/releases/download/psiphon-core-515c936"
+val psiphonAssets = mapOf(
+    "arm64-v8a" to ("psiphon-android-arm64" to "56b4fdb8c510e52154cd1e0a88bc20d2f7b969a3ef6144d137753d4dbc1cedae"),
+    "armeabi-v7a" to ("psiphon-android-arm" to "92060d3f0fd066d9392c172f3b73c99b8cc79b413febbf76c9fd578a9858eac6"),
+)
+val xrayBase = "https://github.com/patterniha/Xray-core/releases/download/v26.12.22"
+val xrayAssets = mapOf(
+    "arm64-v8a" to ("Xray-android-arm64-v8a.zip" to "95b91cc6b22114b22cf03e91856e7418d0126754d0afba656fc4cf34c4b5394a"),
+    "armeabi-v7a" to ("Xray-linux-arm32-v7a.zip" to "a5938f32c3254c5b1d064f32db8e002ef8a54ce0052c2d8290d9143fb26c86bd"),
+)
+val extraCoresJniDir = layout.buildDirectory.dir("extracores/jniLibs").get().asFile
+val extraCoresAssetsDir = layout.buildDirectory.dir("extracores/assets").get().asFile
+
+fun sha256Of(f: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    f.inputStream().use { input ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            digest.update(buf, 0, n)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+fun fetchPinned(url: String, out: File, sha: String) {
+    if (out.exists() && sha256Of(out) == sha) return
+    out.parentFile.mkdirs()
+    logger.lifecycle("Downloading $url")
+    URI(url).toURL().openStream().use { input -> out.outputStream().use { input.copyTo(it) } }
+    val actual = sha256Of(out)
+    if (actual != sha) {
+        out.delete()
+        throw GradleException("${out.name} checksum mismatch: $actual")
+    }
+}
+
+val fetchExtraCores by tasks.registering {
+    description = "Downloads and verifies the Psiphon and MITM (Xray) cores"
+    outputs.dir(extraCoresJniDir)
+    outputs.dir(extraCoresAssetsDir)
+    doLast {
+        val cache = layout.buildDirectory.dir("extracores/dl").get().asFile.apply { mkdirs() }
+        psiphonAssets.forEach { (abi, asset) ->
+            val (name, sha) = asset
+            val dl = File(cache, name)
+            fetchPinned("$psiphonBase/$name", dl, sha)
+            val out = File(extraCoresJniDir, "$abi/libpsiphon.so")
+            out.parentFile.mkdirs()
+            dl.copyTo(out, overwrite = true)
+            out.setExecutable(true, false)
+        }
+        xrayAssets.forEach { (abi, asset) ->
+            val (name, sha) = asset
+            val zip = File(cache, name)
+            fetchPinned("$xrayBase/$name", zip, sha)
+            val out = File(extraCoresJniDir, "$abi/libxray.so")
+            out.parentFile.mkdirs()
+            copy {
+                from(zipTree(zip)) {
+                    include("xray")
+                    eachFile { path = "libxray.so" }
+                    includeEmptyDirs = false
+                }
+                into(out.parentFile)
+            }
+            check(out.exists()) { "xray missing after extracting $zip" }
+            out.setExecutable(true, false)
+            if (abi == "arm64-v8a") {
+                copy {
+                    from(zipTree(zip)) {
+                        include("geoip.dat", "geosite.dat")
+                        includeEmptyDirs = false
+                    }
+                    into(File(extraCoresAssetsDir, "mitm"))
+                }
+            }
+        }
+        check(File(extraCoresAssetsDir, "mitm/geosite.dat").exists()) { "geosite.dat missing" }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchExtraCores) }
+
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
@@ -122,7 +214,7 @@ android {
         targetSdk = 36
         versionCode = shadowVersionCode
         // Keep the user-facing version clean; versionCode still increases for updates.
-        versionName = "1.1.0"
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -168,12 +260,17 @@ android {
 
     androidResources {
         localeFilters += listOf("en", "fa")
+        // MITM geo files are read with openFd (size check), so keep them stored.
+        noCompress += listOf("dat")
     }
 
     sourceSets {
         getByName("main") {
             // V2Ray method: sing-box release binaries, fetched by fetchSingBox (below).
             jniLibs.srcDir(singBoxJniDir)
+            // Psiphon + MITM methods: fetched by fetchExtraCores.
+            jniLibs.srcDir(extraCoresJniDir)
+            assets.srcDir(extraCoresAssetsDir)
             java.srcDir(if (hasLanternAar) "src/lanternFull/java" else "src/lanternPreview/java")
         java.srcDir(if (hasMozillaCoreAar) "src/mozillaCore/java" else "src/mozillaPreview/java")
         }
@@ -235,6 +332,8 @@ android {
             useLegacyPackaging = true
             // sing-box is an executable, not a JNI library: ship it byte for byte.
             keepDebugSymbols += "**/libsingbox.so"
+            keepDebugSymbols += "**/libpsiphon.so"
+            keepDebugSymbols += "**/libxray.so"
             excludes += listOf("**/x86/**", "**/x86_64/**", "**/mips/**", "**/mips64/**")
         }
         resources {

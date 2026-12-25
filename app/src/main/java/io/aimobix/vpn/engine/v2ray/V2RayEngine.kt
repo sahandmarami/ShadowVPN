@@ -282,15 +282,20 @@ class V2RayEngine : VpnMethodEngine {
                 list.mapIndexed { i, prof ->
                     async(Dispatchers.IO) {
                         gate.withPermit {
-                            val ms = runCatching {
+                            // Two tries; the second runs on a warm connection (the server name is
+                            // already resolved and the handshake cached), like Hiddify's number.
+                            fun once(timeout: Int): Int = runCatching {
                                 val req = Request.Builder()
-                                    .url("http://127.0.0.1:$apiPort/proxies/t$i/delay?timeout=8000&url=$url")
+                                    .url("http://127.0.0.1:$apiPort/proxies/t$i/delay?timeout=$timeout&url=$url")
                                     .build()
                                 client.newCall(req).execute().use { r ->
                                     val body = r.body?.string().orEmpty()
                                     if (r.isSuccessful) JSONObject(body).optInt("delay", 0) else 0
                                 }
                             }.getOrDefault(0)
+                            val first = once(8000)
+                            val second = if (first > 0) once(5000) else 0
+                            val ms = listOf(first, second).filter { it > 0 }.minOrNull() ?: 0
                             delays[prof.id] = ms
                             cachedItems = cachedItems.map { if (it.tag == prof.id) it.copy(delayMs = ms.coerceAtLeast(0), consecutiveFailures = if (ms > 0) 0 else 1, isTesting = false) else it }
                             VpnStateBus.updateServerConfigs(cachedItems, selectedProfile(c)?.id ?: "", methodId = ID)
@@ -468,7 +473,7 @@ class V2RayEngine : VpnMethodEngine {
             .readTimeout(10, TimeUnit.SECONDS)
             .callTimeout(14, TimeUnit.SECONDS)
             .build()
-        for (url in listOf(V2RayLinks.TEST_URL, "https://cp.cloudflare.com/generate_204")) {
+        for (url in listOf(V2RayLinks.TEST_URL, "https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204")) {
             val t0 = SystemClock.elapsedRealtime()
             val ok = runCatching {
                 client.newCall(Request.Builder().url(url).build()).execute().use { it.code in 200..399 }

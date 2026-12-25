@@ -76,8 +76,11 @@ object InternetCheck {
         }
     }
 
+    /** YouTube itself: a server that passes Google's 204 but not YouTube is no use to the user. */
+    val youtube = listOf("https://www.youtube.com/generate_204", "https://i.ytimg.com/generate_204")
+
     /** Tries the endpoints in rounds until one answers 204 or [totalMs] runs out. */
-    suspend fun check(totalMs: Long = 15_000, proxy: InetSocketAddress? = null): Result = withContext(Dispatchers.IO) {
+    suspend fun check(totalMs: Long = 15_000, proxy: InetSocketAddress? = null, urls: List<String> = this.urls): Result = withContext(Dispatchers.IO) {
         val http = client(proxy)
         val deadline = System.currentTimeMillis() + totalMs
         var last = Result(false, error = "no attempt")

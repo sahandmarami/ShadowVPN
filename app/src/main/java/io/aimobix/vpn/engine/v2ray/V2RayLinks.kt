@@ -400,5 +400,9 @@ object V2RayLinks {
         if (dns == "local") JSONObject().put("type", "local").put("tag", "bootstrap")
         else JSONObject().put("type", "udp").put("tag", "bootstrap").put("server", dns.ifBlank { "8.8.8.8" })
 
-    const val TEST_URL = "https://www.gstatic.com/generate_204"
+    /**
+     * Delay test target, as Hiddify / v2rayNG measure it: a plain-HTTP 204, so the number is the
+     * server's round trip and not an extra TLS handshake to Google on top of it.
+     */
+    const val TEST_URL = "http://cp.cloudflare.com/generate_204"
 }

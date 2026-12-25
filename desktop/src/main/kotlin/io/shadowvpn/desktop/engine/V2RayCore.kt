@@ -200,12 +200,17 @@ object V2RayCore {
                 list.mapIndexed { i, prof ->
                     async(Dispatchers.IO) {
                         gate.withPermit {
-                            val ms = runCatching {
-                                val req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$api/proxies/t$i/delay?timeout=8000&url=$url"))
+                            // Two tries, best of them: the second is warm (name resolved, handshake
+                            // cached), which is the number Hiddify / v2rayN show.
+                            fun once(timeout: Int): Int = runCatching {
+                                val req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$api/proxies/t$i/delay?timeout=$timeout&url=$url"))
                                     .timeout(Duration.ofSeconds(12)).GET().build()
                                 val r = http.send(req, HttpResponse.BodyHandlers.ofString())
                                 if (r.statusCode() == 200) JSONObject(r.body()).optInt("delay", 0) else 0
                             }.getOrDefault(0)
+                            val first = once(8000)
+                            val second = if (first > 0) once(5000) else 0
+                            val ms = listOf(first, second).filter { it > 0 }.minOrNull() ?: 0
                             delays[prof.id] = ms
                             onEach(prof.id, ms)
                         }

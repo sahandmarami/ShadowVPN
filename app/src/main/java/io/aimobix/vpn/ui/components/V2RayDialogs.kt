@@ -199,7 +199,7 @@ fun V2RayDeleteDialog(
 }
 
 @Composable
-private fun DialogPill(label: String, accent: Color, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun DialogPill(label: String, accent: Color, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier
             .clip(RoundedCornerShape(50))

@@ -95,6 +95,7 @@ import io.aimobix.vpn.ui.components.MethodSettingsSheet
 import io.aimobix.vpn.ui.components.MozillaBrowserSignIn
 import io.aimobix.vpn.ui.components.MozillaAccountsDialog
 import io.aimobix.vpn.ui.components.V2RayAddDialog
+import io.aimobix.vpn.ui.components.MitmCertDialog
 import io.aimobix.vpn.ui.components.V2RayDeleteDialog
 import io.aimobix.vpn.engine.v2ray.V2RayEngine
 import io.aimobix.vpn.ui.components.MozillaSignInDialog
@@ -158,6 +159,13 @@ fun AimobixRoot(
     var mozAccountsOpen by remember { mutableStateOf(false) }
     var v2rayAddOpen by remember { mutableStateOf(false) }
     var v2rayDeleteTag by remember { mutableStateOf<String?>(null) }
+    var mitmCertOpen by remember { mutableStateOf(false) }
+    var mitmCertInstalled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        mitmCertInstalled = withContext(Dispatchers.IO) {
+            runCatching { io.aimobix.vpn.engine.mitm.MitmCa.isInstalled(context.applicationContext) }.getOrDefault(false)
+        }
+    }
     var mozillaAccountCount by remember { mutableStateOf<Int?>(null) }
     var mozSignInOpen by remember { mutableStateOf(false) }
     var mozBrowserOpen by remember { mutableStateOf(false) }
@@ -984,6 +992,12 @@ fun AimobixRoot(
                 onAdded = { AimobixVpnService.refreshServers(context, V2RayEngine.ID, fetchRemote = false) },
                 onDismiss = { v2rayAddOpen = false },
             )
+            MitmCertDialog(
+                visible = mitmCertOpen,
+                language = settings.language,
+                onInstalledChange = { mitmCertInstalled = it },
+                onDismiss = { mitmCertOpen = false },
+            )
             V2RayDeleteDialog(
                 name = v2rayDeleteTag?.let { tag -> serverConfigs.firstOrNull { it.tag == tag }?.serverName ?: tag },
                 language = settings.language,
@@ -1162,6 +1176,8 @@ fun AimobixRoot(
                 onSelectMethod = { id ->
                     preferencesStore.setSelectedMethod(id)
                     methodsOpen = false
+                    // MITM needs its certificate once: explain and offer the install right away.
+                    if (id == io.aimobix.vpn.engine.mitm.MitmEngine.ID && !mitmCertInstalled) mitmCertOpen = true
                 },
                 onDismiss = { methodsOpen = false },
                 showConfigs = activeMethod.supportsConfigs &&
@@ -1180,6 +1196,12 @@ fun AimobixRoot(
                 protonLoggedIn = protonState.isLoggedIn,
                 onOpenProtonAuth = openProtonAuthAction,
                 onOpenProtonAccount = openProtonAccountAction,
+                showMitmCert = activeMethod.id == io.aimobix.vpn.engine.mitm.MitmEngine.ID,
+                mitmCertInstalled = mitmCertInstalled,
+                onOpenMitmCert = {
+                    methodsOpen = false
+                    mitmCertOpen = true
+                },
             )
 
             // Shadow VPN: no bottom dock. Home has a Settings entry; Settings has a back arrow

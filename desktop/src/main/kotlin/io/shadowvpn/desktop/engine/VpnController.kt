@@ -44,6 +44,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         scope.launch {
             // A crash while V2Ray was connected can leave the Windows proxy pointing at a dead port.
             V2RayCore.clearSystemProxyIfOurs()
+            SystemProxy.clearIfOurs()
+            if (ui.method == MethodId.MITM) refreshMitmCa()
             if (ui.method == MethodId.MOZILLA) refreshMozillaAccounts()
             if (LanternService.available()) {
                 val st = LanternService.status()
@@ -79,6 +81,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 if (activeMethod != null) stopActive()
                 update { VpnUi(method = id, mozillaAccounts = it.mozillaAccounts, selection = it.selection, selectionName = it.selectionName) }
                 if (id == MethodId.MOZILLA) refreshMozillaAccounts()
+                if (id == MethodId.MITM) refreshMitmCa()
                 if (wasUp) connectLocked()
             }
         }
@@ -100,10 +103,15 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
 
     private suspend fun connectLocked() {
         update { it.copy(phase = Phase.CONNECTING, error = "", notice = "", detail = "") }
+        // Two tunnels / proxies at once black-hole traffic: the side cores go down first.
+        if (ui.method != MethodId.PSIPHON && PsiphonCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { PsiphonCore.stopBlocking() }
+        if (ui.method != MethodId.MITM && MitmCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { MitmCore.stopBlocking() }
         val err = when (ui.method) {
             MethodId.MOZILLA -> connectMozilla()
             MethodId.LANTERN -> connectLantern()
             MethodId.V2RAY -> connectV2Ray()
+            MethodId.PSIPHON -> connectPsiphon()
+            MethodId.MITM -> connectMitm()
             else -> t("این روش هنوز روی ویندوز فعال نیست", "This method is not available on Windows yet")
         }
         if (err != null) {
@@ -116,6 +124,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         }
         activeMethod = ui.method
         update { it.copy(phase = Phase.CONNECTED, connectedAt = System.currentTimeMillis(), detail = "", samples = emptyList()) }
+        if (ui.method == MethodId.LANTERN) lanternWatch = LanternWatch().apply { lastCheck = System.currentTimeMillis() }
         startPolling(ui.method)
         if (ui.method == MethodId.MOZILLA) checkMozillaInternet()
     }
@@ -164,7 +173,10 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             MethodId.MOZILLA -> runCatching { MozillaCore.power(false) }
             MethodId.LANTERN -> LanternService.disconnect()
             MethodId.V2RAY -> kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
+            MethodId.PSIPHON -> kotlinx.coroutines.withContext(Dispatchers.IO) { PsiphonCore.stopBlocking() }
+            MethodId.MITM -> kotlinx.coroutines.withContext(Dispatchers.IO) { MitmCore.stopBlocking() }
         }
+        lanternWatch = LanternWatch()
         activeMethod = null
     }
 
@@ -339,7 +351,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
 
         // The tunnel is up; make sure traffic really passes before saying "Connected".
         update { it.copy(detail = t("بررسی اتصال اینترنت…", "Checking the internet connection…")) }
-        var check = InternetCheck.check(15_000)
+        var check = InternetCheck.check(15_000, urls = InternetCheck.youtube)
         AppLog.write("lantern internet check (server ${up.server}): ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.url} ${check.error}"}")
         if (check.ok) {
             applyLanternStatus(up)
@@ -347,7 +359,9 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         }
 
         // Like the Android app's first-connect stabilizer: try the best-measured other servers.
-        val tags = LanternService.serverTags(10).filter { it != up.server && it != "auto" }.take(3)
+        // Prefer Shadowsocks: on some networks Lantern's UDP (hysteria2) servers time out while
+        // its Shadowsocks ones work.
+        val tags = preferredLanternTags(setOf(up.server), 4)
         for ((i, tag) in tags.withIndex()) {
             update { it.copy(detail = t("امتحان سرور دیگری از لنترن (${i + 1}/${tags.size})…", "Trying another Lantern server (${i + 1}/${tags.size})…")) }
             val err = LanternService.connect(tag)
@@ -356,7 +370,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 continue
             }
             delay(1500)
-            check = InternetCheck.check(10_000)
+            check = InternetCheck.check(10_000, urls = InternetCheck.youtube)
             AppLog.write("lantern internet check (server $tag): ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.url} ${check.error}"}")
             if (check.ok) {
                 LanternService.status()?.let { applyLanternStatus(it) }
@@ -453,6 +467,198 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         }
     }
 
+    // ---------------------------------------------------------------- Lantern watchdog
+
+    /** Lantern server tags to try, Shadowsocks first, then by measured latency. */
+    private suspend fun preferredLanternTags(exclude: Set<String>, limit: Int): List<String> {
+        val list = LanternService.servers(60).filter { it.tag !in exclude && it.tag != "auto" }
+        if (list.isEmpty()) return LanternService.serverTags(12).filter { it !in exclude && it != "auto" }.take(limit)
+        fun isSs(t: String) = t.lowercase().let { it.contains("shadowsocks") || it == "ss" || it.startsWith("ss") }
+        return list.sortedWith(
+            compareBy<LanternService.Server>({ if (isSs(it.type) || isSs(it.tag)) 0 else 1 }, { if (it.latencyMs > 0) it.latencyMs else Long.MAX_VALUE }),
+        ).map { it.tag }.take(limit)
+    }
+
+    private class LanternWatch {
+        var lastCheck = 0L
+        var fails = 0
+        var logOffset = -1L
+        val badServers = mutableSetOf<String>()
+        var switching = false
+    }
+
+    private var lanternWatch = LanternWatch()
+
+    /** Handshake / dial time-outs Lantern logged since the last look (its log tail file). */
+    private fun lanternNewTimeouts(w: LanternWatch): Int = runCatching {
+        val f = java.io.File(AppPaths.logs, "lantern-daemon.log")
+        val len = f.length()
+        if (w.logOffset < 0 || len < w.logOffset) {
+            w.logOffset = len
+            return 0
+        }
+        if (len == w.logOffset) return 0
+        val n = java.io.RandomAccessFile(f, "r").use { raf ->
+            raf.seek(w.logOffset)
+            val buf = ByteArray((len - w.logOffset).coerceAtMost(2L * 1024 * 1024).toInt())
+            raf.readFully(buf)
+            String(buf).lineSequence().count { l ->
+                val x = l.lowercase()
+                x.contains("handshake timeout") || x.contains("i/o timeout") || (x.contains("dial") && x.contains("timeout"))
+            }
+        }
+        w.logOffset = len
+        n
+    }.getOrDefault(0)
+
+    /**
+     * The Lantern guard: while connected, checks YouTube through the tunnel every ~45 s (sooner
+     * when Lantern's log fills with time-outs). Two failed checks in a row move the connection to
+     * another server, Shadowsocks first, and mark the bad one for this session.
+     */
+    private suspend fun lanternWatchdog() {
+        val w = lanternWatch
+        if (w.switching) return
+        val now = System.currentTimeMillis()
+        val timeouts = lanternNewTimeouts(w)
+        val due = now - w.lastCheck > 45_000 || timeouts >= 15
+        if (!due) return
+        w.lastCheck = now
+        val r = InternetCheck.check(9_000, urls = InternetCheck.youtube)
+        if (r.ok) {
+            w.fails = 0
+            return
+        }
+        w.fails++
+        AppLog.write("lantern guard: check failed (${r.error}), timeouts=$timeouts, fails=${w.fails}")
+        if (w.fails < 2) return
+        w.switching = true
+        try {
+            lock.withLock {
+                if (ui.phase != Phase.CONNECTED || activeMethod != MethodId.LANTERN) return
+                val current = LanternService.status()?.server.orEmpty()
+                if (current.isNotBlank()) w.badServers += current
+                update { it.copy(detail = t("نگهبان: سرور فعلی جواب نمی‌دهد، رفتن به سرور دیگر…", "Guard: this server stopped answering, moving to another…")) }
+                val tags = preferredLanternTags(w.badServers, 4)
+                for (tag in tags) {
+                    if (LanternService.connect(tag) != null) {
+                        w.badServers += tag
+                        continue
+                    }
+                    delay(1500)
+                    val c = InternetCheck.check(10_000, urls = InternetCheck.youtube)
+                    AppLog.write("lantern guard: $tag -> ${if (c.ok) "ok ${c.ms}ms" else "failed ${c.error}"}")
+                    if (c.ok) {
+                        LanternService.status()?.let { applyLanternStatus(it) }
+                        update { it.copy(detail = "", notice = t("نگهبان لنترن اتصال را به سرور سالم دیگری برد.", "The Lantern guard moved you to another working server.")) }
+                        w.fails = 0
+                        return
+                    }
+                    w.badServers += tag
+                }
+                update { it.copy(detail = "", notice = t("نگهبان لنترن سرور سالمی پیدا نکرد؛ شاید اینترنت شما قطع است. روش دیگری را امتحان کنید.", "The Lantern guard found no working server; your internet may be down. Try another method.")) }
+                w.fails = 0
+            }
+        } finally {
+            w.switching = false
+            w.lastCheck = System.currentTimeMillis()
+        }
+    }
+
+    // ---------------------------------------------------------------- Psiphon
+
+    private suspend fun connectPsiphon(): String? {
+        if (!PsiphonCore.available()) return t("موتور سایفون در این نسخه نیست", "The Psiphon engine is missing from this build")
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
+        if (V2RayCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
+        update { it.copy(detail = t("در حال پیدا کردن سرور سایفون…", "Finding a Psiphon server…")) }
+        val err = PsiphonCore.connect { s ->
+            if (s % 5 == 0) update { it.copy(detail = t("در حال پیدا کردن سرور سایفون… ($s ثانیه)", "Finding a Psiphon server… (${s}s)")) }
+        }
+        if (err != null) {
+            AppLog.write("psiphon connect failed: $err")
+            return when {
+                err == "engine_missing" -> t("موتور سایفون در این نسخه نیست", "The Psiphon engine is missing from this build")
+                err == "timeout" -> t("سایفون در ۲ دقیقه سروری پیدا نکرد. کمی بعد دوباره امتحان کنید.", "Psiphon found no server in 2 minutes. Try again a bit later.")
+                else -> t("سایفون اجرا نشد: ", "Psiphon did not start: ") + err.take(200)
+            }
+        }
+        update { it.copy(detail = t("بررسی اتصال…", "Checking the connection…")) }
+        val check = InternetCheck.check(15_000, PsiphonCore.proxyAddress())
+        AppLog.write("psiphon internet check (${PsiphonCore.region}): ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.error}"}")
+        update {
+            it.copy(
+                selectionName = PsiphonCore.region,
+                notice = t(
+                    "سایفون روی «پراکسی سیستم» وصل است: مرورگرها و برنامه‌هایی که پراکسی ویندوز را می‌پذیرند از آن رد می‌شوند.",
+                    "Psiphon is connected as the system proxy: browsers and apps that follow the Windows proxy go through it.",
+                ),
+            )
+        }
+        scope.launch {
+            val ip = PublicIp.lookup(PsiphonCore.proxyAddress())
+            if (ip != null) update { it.copy(ip = ip) }
+        }
+        return null
+    }
+
+    // ---------------------------------------------------------------- MITM
+
+    private fun refreshMitmCa() {
+        scope.launch(Dispatchers.IO) {
+            val ok = runCatching { MitmCore.ensureCa() == null && MitmCore.caInstalled() }.getOrDefault(false)
+            update { it.copy(mitmCa = ok) }
+        }
+    }
+
+    fun installMitmCa() {
+        scope.launch(Dispatchers.IO) {
+            if (ui.mitmCa == true) return@launch
+            update { it.copy(notice = t("ویندوز برای افزودن گواهی تأیید می‌خواهد؛ «Yes» را بزنید.", "Windows asks to confirm the certificate; choose “Yes”.")) }
+            val err = MitmCore.installCa()
+            val ok = err == null
+            update {
+                it.copy(
+                    mitmCa = ok,
+                    notice = if (ok) t("گواهی MITM نصب شد. حالا وصل شوید.", "The MITM certificate is installed. Connect now.")
+                    else t("گواهی نصب نشد ($err).", "The certificate was not installed ($err)."),
+                )
+            }
+        }
+    }
+
+    private suspend fun connectMitm(): String? {
+        if (!MitmCore.available()) return t("موتور MITM در این نسخه نیست", "The MITM engine is missing from this build")
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
+        if (V2RayCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
+        update { it.copy(detail = t("در حال اجرای MITM…", "Starting MITM…")) }
+        val err = MitmCore.connect()
+        if (err != null) {
+            AppLog.write("mitm connect failed: $err")
+            return when (err) {
+                "ca_not_installed" -> {
+                    update { it.copy(mitmCa = false) }
+                    t("اول گواهی MITM را نصب کنید: روش اتصال ← «نصب گواهی MITM».", "Install the MITM certificate first: Connection method → “Install the MITM certificate”.")
+                }
+                "engine_missing" -> t("موتور MITM در این نسخه نیست", "The MITM engine is missing from this build")
+                else -> t("MITM اجرا نشد: ", "MITM did not start: ") + err.substringAfter(": ").take(200)
+            }
+        }
+        update {
+            it.copy(
+                mitmCa = true,
+                selectionName = "",
+                notice = t(
+                    "MITM روشن است (پراکسی سیستم): گوگل، یوتیوب، اینستاگرام، X و… در کروم/اج باز می‌شوند. سایت‌های دیگر مستقیم می‌روند.",
+                    "MITM is on (system proxy): Google, YouTube, Instagram, X… open in Chrome / Edge. Other sites go direct.",
+                ),
+            )
+        }
+        return null
+    }
+
     // ---------------------------------------------------------------- polling
 
     private fun startPolling(method: String) {
@@ -494,7 +700,17 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                             }
                         }
                     }
+                    MethodId.PSIPHON, MethodId.MITM -> {
+                        val alive = if (method == MethodId.PSIPHON) PsiphonCore.running() else MitmCore.running()
+                        if (!alive) {
+                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("هستهٔ این روش متوقف شد", "This method's core stopped")) }
+                            if (method == MethodId.PSIPHON) PsiphonCore.stopBlocking() else MitmCore.stopBlocking()
+                            activeMethod = null
+                            return@launch
+                        }
+                    }
                     MethodId.LANTERN -> {
+                        if (tick % 5 == 0) scope.launch { lanternWatchdog() }
                         val tp = LanternService.throughput()
                         if (tp != null) update {
                             it.copy(downRate = tp.first, upRate = tp.second,
@@ -526,6 +742,9 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 LanternService.status()?.let { applyLanternStatus(it) }
             } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.V2RAY) {
                 val ip = PublicIp.lookup(V2RayCore.proxyAddress())
+                if (ip != null) update { it.copy(ip = ip) }
+            } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.PSIPHON) {
+                val ip = PublicIp.lookup(PsiphonCore.proxyAddress())
                 if (ip != null) update { it.copy(ip = ip) }
             } else {
                 val ip = PublicIp.lookup()
@@ -567,6 +786,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         poller?.cancel()
         if (activeMethod == MethodId.LANTERN) LanternService.disconnectBlocking()
         V2RayCore.stopBlocking()
+        PsiphonCore.stopBlocking()
+        MitmCore.stopBlocking()
         LanternLogTail.stop()
         MozillaCore.shutdown()
     }

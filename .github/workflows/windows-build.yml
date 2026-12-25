@@ -18,7 +18,13 @@ env:
   MOZILLA_CORE_SHA: "d42be7573ae36d512dd178b54b61304174a53c3e"
   # Version the core and the TUN service report to each other (upstream release at that commit).
   MOZILLA_CORE_VERSION: "1.0.24"
-  APP_VERSION: "1.0.3"
+  APP_VERSION: "1.0.0"
+  # Psiphon method: psiphon-tunnel-core ConsoleClient built by psiphon-core.yml (GPL-3.0).
+  PSIPHON_URL: "https://github.com/sahandmarami/ShadowVPN/releases/download/psiphon-core-515c936/psiphon-windows-amd64.exe"
+  PSIPHON_SHA256: "e5878036ed887b416ed5129acc8f86f803a54d2bcffbec2fb737290b4b13ad4d"
+  # MITM method: patterniha's Xray-core build (MPL-2.0) with the masks the profile needs.
+  XRAY_URL: "https://github.com/patterniha/Xray-core/releases/download/v26.12.22/Xray-windows-64.zip"
+  XRAY_SHA256: "e617de4ecf7710c641fed0e403cf32585ffc40e7e701dc863a5694a92262f0e7"
   SING_BOX_VERSION: "1.14.11"
   SING_BOX_SHA256: "8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405"
   GOTOOLCHAIN: auto
@@ -118,6 +124,21 @@ jobs:
           find sb-dl -name 'sing-box.exe' -exec cp {} engines-out/sing-box.exe \;
           find sb-dl -iname 'LICENSE*' -exec cp {} engines-out/sing-box-LICENSE.txt \; -quit
           ls -l engines-out/sing-box.exe
+
+      - name: Fetch Psiphon + MITM cores (pinned by SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p engines-out x-dl
+          curl -fsSL -o engines-out/psiphon.exe "$PSIPHON_URL"
+          echo "${PSIPHON_SHA256}  engines-out/psiphon.exe" | sha256sum -c -
+          curl -fsSL -o x-dl/xray.zip "$XRAY_URL"
+          echo "${XRAY_SHA256}  x-dl/xray.zip" | sha256sum -c -
+          (cd x-dl && 7z x -y xray.zip >/dev/null)
+          cp x-dl/xray.exe engines-out/xray.exe
+          cp x-dl/geoip.dat x-dl/geosite.dat desktop/resources/windows/
+          cp x-dl/LICENSE desktop/resources/windows/xray-LICENSE.txt
+          ls -l engines-out/psiphon.exe engines-out/xray.exe desktop/resources/windows/*.dat
 
       - name: Stage engines into desktop/resources/windows
         run: |

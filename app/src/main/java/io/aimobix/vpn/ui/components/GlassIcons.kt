@@ -771,13 +771,28 @@ fun V2RayGlassBadge(size: Dp = 38.dp) {
     )
 }
 
-/** The neon tile for a method id (Mozilla, Lantern, Proton, V2Ray). */
+/** Shadow VPN Psiphon / MITM method icons: the user's neon artwork. */
+@Composable
+fun ArtworkMethodBadge(res: Int, size: Dp = 38.dp) {
+    Image(
+        painter = painterResource(res),
+        contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(percent = 20)),
+    )
+}
+
+/** The neon tile for a method id (Mozilla, Lantern, Proton, V2Ray, Psiphon, MITM). */
 @Composable
 fun MethodBadge(methodId: String, size: Dp = 38.dp) {
     when (methodId) {
         "proton" -> ProtonGlassBadge(size = size)
         "mozilla" -> MozillaGlassBadge(size = size)
         "v2ray" -> V2RayGlassBadge(size = size)
+        "psiphon" -> ArtworkMethodBadge(io.aimobix.vpn.R.drawable.ic_method_psiphon, size = size)
+        "mitm" -> ArtworkMethodBadge(io.aimobix.vpn.R.drawable.ic_method_mitm, size = size)
         else -> LanternGlassBadge(size = size)
     }
 }

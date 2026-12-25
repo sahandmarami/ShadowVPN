@@ -5,6 +5,8 @@ object MethodId {
     const val LANTERN = "lantern"
     const val PROTON = "proton"
     const val V2RAY = "v2ray"
+    const val PSIPHON = "psiphon"
+    const val MITM = "mitm"
 }
 
 data class MethodInfo(
@@ -39,6 +41,18 @@ val Methods = listOf(
         "کانفیگ‌های خودتان (vless، vmess، trojan، ss، hy2) با هستهٔ sing-box",
         "Your own configs (vless, vmess, trojan, ss, hy2) on the sing-box core",
         "drawable/ic_method_v2ray.png", true,
+    ),
+    MethodInfo(
+        MethodId.PSIPHON, "سایفون", "Psiphon",
+        "شبکهٔ ضدفیلتر سایفون، بدون حساب (پراکسی سیستم)",
+        "Psiphon's anti-censorship network, no account (system proxy)",
+        "drawable/ic_method_psiphon.png", true,
+    ),
+    MethodInfo(
+        MethodId.MITM, "MITM", "MITM",
+        "گوگل، یوتیوب، اینستاگرام و… بدون سرور، از راه CDN خودشان",
+        "Google, YouTube, Instagram… with no server, through their own CDNs",
+        "drawable/ic_method_mitm.png", true,
     ),
     MethodInfo(
         MethodId.PROTON, "پروتون", "Proton",
@@ -78,4 +92,6 @@ data class VpnUi(
     val mozillaAccounts: Int? = null,
     val selection: String = "",
     val selectionName: String = "",
+    /** MITM: whether this PC's certificate is in the user's Trusted Root store (null = unknown). */
+    val mitmCa: Boolean? = null,
 )

@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.shadowvpn.desktop"
-version = "1.0.3"
+version = "1.0.0"
 
 kotlin {
     jvmToolchain(21)
@@ -28,7 +28,9 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "ShadowVPN"
-            packageVersion = "1.0.3"
+            // The app calls itself 1.0.0 (first public version); the installer's own number keeps
+            // counting up from the earlier 1.0.3 test builds so Windows upgrades them in place.
+            packageVersion = "1.0.4"
             description = "Shadow VPN"
             vendor = "Shadow VPN"
             copyright = "Shadow VPN"
