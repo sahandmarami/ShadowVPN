@@ -1,4 +1,6 @@
 import java.io.FileInputStream
+import java.net.URI
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -51,9 +53,9 @@ val fetchSingBox by tasks.registering {
             if (!archive.exists()) {
                 val url = "https://github.com/SagerNet/sing-box/releases/download/v$singBoxVersion/sing-box-$singBoxVersion-$suffix.tar.gz"
                 logger.lifecycle("Downloading $url")
-                java.net.URI(url).toURL().openStream().use { input -> archive.outputStream().use { input.copyTo(it) } }
+                URI(url).toURL().openStream().use { input -> archive.outputStream().use { input.copyTo(it) } }
             }
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val digest = MessageDigest.getInstance("SHA-256")
             archive.inputStream().use { input ->
                 val buf = ByteArray(1 shl 16)
                 while (true) {
