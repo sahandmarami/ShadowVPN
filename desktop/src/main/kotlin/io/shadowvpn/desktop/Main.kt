@@ -161,7 +161,16 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
     var showSignIn by remember { mutableStateOf(false) }
     var showV2Ray by remember { mutableStateOf(false) }
     var showLanternServers by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
     val ui = controller.ui
+    // In-app update: check GitHub once at launch and offer a newer version once per run.
+    LaunchedEffect(Unit) {
+        val r = io.shadowvpn.desktop.engine.AppUpdater.check()
+        if (r is io.shadowvpn.desktop.engine.AppUpdater.State.Available && !io.shadowvpn.desktop.engine.AppUpdater.prompted) {
+            io.shadowvpn.desktop.engine.AppUpdater.prompted = true
+            showUpdate = true
+        }
+    }
 
     LaunchedEffect(Unit) {
         controller.start()
@@ -259,8 +268,6 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                     onOpenLanternServers = { showMethods = false; showLanternServers = true },
                     onOpenV2Ray = { showMethods = false; showV2Ray = true },
                     v2rayCount = remember(showMethods) { io.shadowvpn.desktop.engine.V2RayCore.profiles().size },
-                    mitmCa = ui.mitmCa,
-                    onInstallMitmCa = { controller.installMitmCa() },
                 )
                 V2RaySheet(
                     visible = showV2Ray,
@@ -297,6 +304,13 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                         AppSettings.paletteId = id
                     },
                     onDismiss = { showSettings = false },
+                    onQuitForUpdate = onClose,
+                )
+                io.shadowvpn.desktop.ui.UpdateSheet(
+                    visible = showUpdate,
+                    fa = fa,
+                    onDismiss = { if (io.shadowvpn.desktop.engine.AppUpdater.state !is io.shadowvpn.desktop.engine.AppUpdater.State.Downloading) showUpdate = false },
+                    onQuitForUpdate = onClose,
                 )
                 MozillaSignInDialog(
                     visible = showSignIn,

@@ -757,6 +757,9 @@ fun SettingsScreen(
             }
         }
 
+        // In-app update from the GitHub releases.
+        io.aimobix.vpn.ui.components.AppUpdateCard(language = settings.language)
+
         // Show the app name and release version without build metadata.
         Text(
             text = "${copy.appName} ${BuildConfig.VERSION_NAME.substringBefore(" (")}",

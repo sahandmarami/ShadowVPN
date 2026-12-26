@@ -45,7 +45,6 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             // A crash while V2Ray was connected can leave the Windows proxy pointing at a dead port.
             V2RayCore.clearSystemProxyIfOurs()
             SystemProxy.clearIfOurs()
-            if (ui.method == MethodId.MITM) refreshMitmCa()
             if (ui.method == MethodId.MOZILLA) refreshMozillaAccounts()
             if (LanternService.available()) {
                 val st = LanternService.status()
@@ -81,7 +80,6 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 if (activeMethod != null) stopActive()
                 update { VpnUi(method = id, mozillaAccounts = it.mozillaAccounts, selection = it.selection, selectionName = it.selectionName) }
                 if (id == MethodId.MOZILLA) refreshMozillaAccounts()
-                if (id == MethodId.MITM) refreshMitmCa()
                 if (wasUp) connectLocked()
             }
         }
@@ -103,15 +101,10 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
 
     private suspend fun connectLocked() {
         update { it.copy(phase = Phase.CONNECTING, error = "", notice = "", detail = "") }
-        // Two tunnels / proxies at once black-hole traffic: the side cores go down first.
-        if (ui.method != MethodId.PSIPHON && PsiphonCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { PsiphonCore.stopBlocking() }
-        if (ui.method != MethodId.MITM && MitmCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { MitmCore.stopBlocking() }
         val err = when (ui.method) {
             MethodId.MOZILLA -> connectMozilla()
             MethodId.LANTERN -> connectLantern()
             MethodId.V2RAY -> connectV2Ray()
-            MethodId.PSIPHON -> connectPsiphon()
-            MethodId.MITM -> connectMitm()
             else -> t("این روش هنوز روی ویندوز فعال نیست", "This method is not available on Windows yet")
         }
         if (err != null) {
@@ -173,8 +166,6 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             MethodId.MOZILLA -> runCatching { MozillaCore.power(false) }
             MethodId.LANTERN -> LanternService.disconnect()
             MethodId.V2RAY -> kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
-            MethodId.PSIPHON -> kotlinx.coroutines.withContext(Dispatchers.IO) { PsiphonCore.stopBlocking() }
-            MethodId.MITM -> kotlinx.coroutines.withContext(Dispatchers.IO) { MitmCore.stopBlocking() }
         }
         lanternWatch = LanternWatch()
         activeMethod = null
@@ -565,100 +556,6 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         }
     }
 
-    // ---------------------------------------------------------------- Psiphon
-
-    private suspend fun connectPsiphon(): String? {
-        if (!PsiphonCore.available()) return t("موتور سایفون در این نسخه نیست", "The Psiphon engine is missing from this build")
-        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
-        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
-        if (V2RayCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
-        update { it.copy(detail = t("در حال پیدا کردن سرور سایفون…", "Finding a Psiphon server…")) }
-        val err = PsiphonCore.connect { s ->
-            if (s % 5 == 0) update { it.copy(detail = t("در حال پیدا کردن سرور سایفون… ($s ثانیه)", "Finding a Psiphon server… (${s}s)")) }
-        }
-        if (err != null) {
-            AppLog.write("psiphon connect failed: $err")
-            return when {
-                err == "engine_missing" -> t("موتور سایفون در این نسخه نیست", "The Psiphon engine is missing from this build")
-                err == "timeout" -> t("سایفون در ۲ دقیقه سروری پیدا نکرد. کمی بعد دوباره امتحان کنید.", "Psiphon found no server in 2 minutes. Try again a bit later.")
-                else -> t("سایفون اجرا نشد: ", "Psiphon did not start: ") + err.take(200)
-            }
-        }
-        update { it.copy(detail = t("بررسی اتصال…", "Checking the connection…")) }
-        val check = InternetCheck.check(15_000, PsiphonCore.proxyAddress())
-        AppLog.write("psiphon internet check (${PsiphonCore.region}): ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.error}"}")
-        update {
-            it.copy(
-                selectionName = PsiphonCore.region,
-                notice = t(
-                    "سایفون روی «پراکسی سیستم» وصل است: مرورگرها و برنامه‌هایی که پراکسی ویندوز را می‌پذیرند از آن رد می‌شوند.",
-                    "Psiphon is connected as the system proxy: browsers and apps that follow the Windows proxy go through it.",
-                ),
-            )
-        }
-        scope.launch {
-            val ip = PublicIp.lookup(PsiphonCore.proxyAddress())
-            if (ip != null) update { it.copy(ip = ip) }
-        }
-        return null
-    }
-
-    // ---------------------------------------------------------------- MITM
-
-    private fun refreshMitmCa() {
-        scope.launch(Dispatchers.IO) {
-            val ok = runCatching { MitmCore.ensureCa() == null && MitmCore.caInstalled() }.getOrDefault(false)
-            update { it.copy(mitmCa = ok) }
-        }
-    }
-
-    fun installMitmCa() {
-        scope.launch(Dispatchers.IO) {
-            if (ui.mitmCa == true) return@launch
-            update { it.copy(notice = t("ویندوز برای افزودن گواهی تأیید می‌خواهد؛ «Yes» را بزنید.", "Windows asks to confirm the certificate; choose “Yes”.")) }
-            val err = MitmCore.installCa()
-            val ok = err == null
-            update {
-                it.copy(
-                    mitmCa = ok,
-                    notice = if (ok) t("گواهی MITM نصب شد. حالا وصل شوید.", "The MITM certificate is installed. Connect now.")
-                    else t("گواهی نصب نشد ($err).", "The certificate was not installed ($err)."),
-                )
-            }
-        }
-    }
-
-    private suspend fun connectMitm(): String? {
-        if (!MitmCore.available()) return t("موتور MITM در این نسخه نیست", "The MITM engine is missing from this build")
-        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
-        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
-        if (V2RayCore.running()) kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
-        update { it.copy(detail = t("در حال اجرای MITM…", "Starting MITM…")) }
-        val err = MitmCore.connect()
-        if (err != null) {
-            AppLog.write("mitm connect failed: $err")
-            return when (err) {
-                "ca_not_installed" -> {
-                    update { it.copy(mitmCa = false) }
-                    t("اول گواهی MITM را نصب کنید: روش اتصال ← «نصب گواهی MITM».", "Install the MITM certificate first: Connection method → “Install the MITM certificate”.")
-                }
-                "engine_missing" -> t("موتور MITM در این نسخه نیست", "The MITM engine is missing from this build")
-                else -> t("MITM اجرا نشد: ", "MITM did not start: ") + err.substringAfter(": ").take(200)
-            }
-        }
-        update {
-            it.copy(
-                mitmCa = true,
-                selectionName = "",
-                notice = t(
-                    "MITM روشن است (پراکسی سیستم): گوگل، یوتیوب، اینستاگرام، X و… در کروم/اج باز می‌شوند. سایت‌های دیگر مستقیم می‌روند.",
-                    "MITM is on (system proxy): Google, YouTube, Instagram, X… open in Chrome / Edge. Other sites go direct.",
-                ),
-            )
-        }
-        return null
-    }
-
     // ---------------------------------------------------------------- polling
 
     private fun startPolling(method: String) {
@@ -700,15 +597,6 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                             }
                         }
                     }
-                    MethodId.PSIPHON, MethodId.MITM -> {
-                        val alive = if (method == MethodId.PSIPHON) PsiphonCore.running() else MitmCore.running()
-                        if (!alive) {
-                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("هستهٔ این روش متوقف شد", "This method's core stopped")) }
-                            if (method == MethodId.PSIPHON) PsiphonCore.stopBlocking() else MitmCore.stopBlocking()
-                            activeMethod = null
-                            return@launch
-                        }
-                    }
                     MethodId.LANTERN -> {
                         if (tick % 5 == 0) scope.launch { lanternWatchdog() }
                         val tp = LanternService.throughput()
@@ -742,9 +630,6 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 LanternService.status()?.let { applyLanternStatus(it) }
             } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.V2RAY) {
                 val ip = PublicIp.lookup(V2RayCore.proxyAddress())
-                if (ip != null) update { it.copy(ip = ip) }
-            } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.PSIPHON) {
-                val ip = PublicIp.lookup(PsiphonCore.proxyAddress())
                 if (ip != null) update { it.copy(ip = ip) }
             } else {
                 val ip = PublicIp.lookup()
@@ -786,8 +671,6 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         poller?.cancel()
         if (activeMethod == MethodId.LANTERN) LanternService.disconnectBlocking()
         V2RayCore.stopBlocking()
-        PsiphonCore.stopBlocking()
-        MitmCore.stopBlocking()
         LanternLogTail.stop()
         MozillaCore.shutdown()
     }

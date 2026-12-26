@@ -95,9 +95,6 @@ fun MethodsRibbon(
     protonLoggedIn: Boolean = false,
     onOpenProtonAuth: () -> Unit = {},
     onOpenProtonAccount: () -> Unit = {},
-    showMitmCert: Boolean = false,
-    mitmCertInstalled: Boolean = false,
-    onOpenMitmCert: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -331,7 +328,7 @@ fun MethodsRibbon(
                 }
 
                 val fa = language == AppLanguage.FA
-                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings || showMitmCert
+                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings
                 if (hasTools) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Column(
@@ -361,13 +358,6 @@ fun MethodsRibbon(
                                 title = if (fa) "سرورها و کانفیگ‌ها" else "Servers & configs",
                                 value = if (configCount > 0) configCount.toString() else "",
                                 onClick = onOpenConfigs,
-                            )
-                        }
-                        if (showMitmCert) {
-                            MethodToolRow(
-                                title = if (fa) "گواهی MITM" else "MITM certificate",
-                                value = if (mitmCertInstalled) (if (fa) "نصب شده ✓" else "Installed ✓") else (if (fa) "نصب نشده" else "Not installed"),
-                                onClick = onOpenMitmCert,
                             )
                         }
                         if (showMethodSettings) {

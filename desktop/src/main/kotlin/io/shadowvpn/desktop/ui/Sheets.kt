@@ -157,8 +157,6 @@ fun MethodSheet(
     onOpenLanternServers: () -> Unit = {},
     onOpenV2Ray: () -> Unit = {},
     v2rayCount: Int = 0,
-    mitmCa: Boolean? = null,
-    onInstallMitmCa: () -> Unit = {},
 ) {
     ShadowSheet(visible, onDismiss, if (fa) "روش اتصال" else "Connection method") {
         val a1 = ShadowStyle.accent1
@@ -220,24 +218,6 @@ fun MethodSheet(
         if (selected == MethodId.LANTERN) {
             Spacer(Modifier.height(8.dp))
             ActionPill(label = if (fa) "سرورهای لنترن" else "Lantern servers", color = a2, modifier = Modifier.fillMaxWidth(), onClick = onOpenLanternServers)
-        }
-        if (selected == MethodId.MITM) {
-            Spacer(Modifier.height(8.dp))
-            ActionPill(
-                label = when (mitmCa) {
-                    true -> if (fa) "گواهی MITM نصب است ✓" else "MITM certificate installed ✓"
-                    else -> if (fa) "نصب گواهی MITM (یک بار)" else "Install the MITM certificate (once)"
-                },
-                color = if (mitmCa == true) ShadowStyle.Online else a2,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onInstallMitmCa,
-            )
-            Text(
-                if (fa) "گواهی روی همین کامپیوتر ساخته می‌شود و ویندوز یک بار برای افزودنش تأیید می‌خواهد. در کروم و اج کار می‌کند."
-                else "The certificate is made on this PC; Windows asks once to add it. Works in Chrome and Edge.",
-                color = ShadowStyle.TextSecondary, fontSize = 11.sp,
-                modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
-            )
         }
         if (selected == MethodId.V2RAY) {
             Spacer(Modifier.height(8.dp))
@@ -403,6 +383,7 @@ fun SettingsSheet(
     onLanguage: (Boolean) -> Unit,
     onPalette: (String) -> Unit,
     onDismiss: () -> Unit,
+    onQuitForUpdate: () -> Unit = {},
 ) {
     var mode by remember { mutableStateOf(AppSettings.mozillaMode) }
     var savingLogs by remember { mutableStateOf(false) }
@@ -464,6 +445,9 @@ fun SettingsSheet(
             fontSize = 11.sp,
             modifier = Modifier.padding(top = 6.dp),
         )
+        Spacer(Modifier.height(14.dp))
+        SectionTitle(if (fa) "به‌روزرسانی" else "Updates")
+        UpdateBlock(fa, onQuitForUpdate)
         Spacer(Modifier.height(14.dp))
         SectionTitle(if (fa) "درباره" else "About")
         Text("Shadow VPN for Windows $APP_VERSION", color = ShadowStyle.TextSecondary, fontSize = 12.sp)

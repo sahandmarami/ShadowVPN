@@ -10,9 +10,5 @@
     <string name="vpn_notification_connected_mozilla">Protected via Mozilla</string>
     <string name="vpn_notification_connecting_v2ray">Connecting via V2Ray…</string>
     <string name="vpn_notification_connected_v2ray">Protected via V2Ray</string>
-    <string name="vpn_notification_connecting_psiphon">Connecting via Psiphon…</string>
-    <string name="vpn_notification_connected_psiphon">Protected via Psiphon</string>
-    <string name="vpn_notification_connecting_mitm">Starting MITM…</string>
-    <string name="vpn_notification_connected_mitm">MITM is on</string>
     <string name="vpn_action_disconnect">Disconnect</string>
 </resources>

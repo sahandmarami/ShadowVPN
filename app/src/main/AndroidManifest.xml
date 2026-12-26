@@ -5,7 +5,9 @@
 
     <!-- Strictly minimal permission surface (Google Play Protect best practice):
          NO SMS, NO Accessibility, NO NotificationListener,
-         NO QUERY_ALL_PACKAGES, NO REQUEST_INSTALL_PACKAGES. -->
+         NO QUERY_ALL_PACKAGES. REQUEST_INSTALL_PACKAGES only for the in-app update
+         (opens Android's own installer for the new Shadow VPN APK from GitHub). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />

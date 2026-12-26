@@ -29,8 +29,9 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "ShadowVPN"
             // The app calls itself 1.0.0 (first public version); the installer's own number keeps
-            // counting up from the earlier 1.0.3 test builds so Windows upgrades them in place.
-            packageVersion = "1.0.4"
+            // counting up (1.0.3 test builds, 1.0.4 first 1.0.0) so Windows upgrades in place.
+            // Raise it on every release.
+            packageVersion = "1.0.5"
             description = "Shadow VPN"
             vendor = "Shadow VPN"
             copyright = "Shadow VPN"
