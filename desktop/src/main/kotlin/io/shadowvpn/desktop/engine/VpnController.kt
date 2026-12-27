@@ -488,6 +488,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             return when {
                 err == "signed_out" -> { wantsWindscribe = true; t("اول وارد حساب Windscribe شوید", "Sign in to Windscribe first") }
                 err == "engine_missing" -> t("هستهٔ sing-box در این نسخه نیست", "The sing-box core is missing from this build")
+                err == "dns" -> t("آدرس سرورهای این موقعیت پیدا نشد؛ موقعیت دیگری انتخاب کنید.", "Couldn't look up this location's servers; pick another location.")
                 err.startsWith("credentials") -> t("Windscribe اطلاعات پراکسی را نداد؛ دوباره امتحان کنید.", "Windscribe did not give the proxy login; try again.")
                 else -> t("هستهٔ sing-box اجرا نشد: ", "The sing-box core did not start: ") + err.substringAfter(": ").take(200)
             }

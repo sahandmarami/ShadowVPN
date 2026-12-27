@@ -256,18 +256,27 @@ class WindscribeApi {
         fun needsPuzzle(e: Throwable): Boolean = e.message.orEmpty().lowercase().contains("captcha")
 
         /**
-         * sing-box outbounds for one city: an HTTPS proxy per host, joined by a urltest that keeps
-         * the fastest one. The final outbound is tagged [tag].
+         * Looks each proxy host up (IPv4) before the tunnel is up, so sing-box dials the IP and
+         * never needs DNS for its own servers. Hosts that don't resolve are dropped.
          */
-        fun outbounds(city: City, cred: Credentials, tag: String = "proxy", testUrl: String = "https://www.gstatic.com/generate_204"): JSONArray {
+        fun resolve(hosts: List<String>): List<Pair<String, String>> = hosts.mapNotNull { h ->
+            runCatching { java.net.InetAddress.getAllByName(h).first { it is java.net.Inet4Address }.hostAddress }
+                .getOrNull()?.let { h to it }
+        }
+
+        /**
+         * sing-box outbounds for one city: an HTTPS proxy per resolved host (dialled by IP, TLS
+         * checked against the host name), joined by a urltest that keeps the fastest.
+         */
+        fun outbounds(resolved: List<Pair<String, String>>, cred: Credentials, tag: String = "proxy"): JSONArray {
             val arr = JSONArray()
-            val tags = city.hosts.indices.map { if (city.hosts.size == 1) tag else "$tag-${it + 1}" }
-            city.hosts.forEachIndexed { i, host ->
+            val tags = resolved.indices.map { if (resolved.size == 1) tag else "$tag-${it + 1}" }
+            resolved.forEachIndexed { i, (host, ip) ->
                 arr.put(
                     JSONObject()
                         .put("type", "http")
                         .put("tag", tags[i])
-                        .put("server", host)
+                        .put("server", ip)
                         .put("server_port", PROXY_PORT)
                         .put("username", cred.username)
                         .put("password", cred.password)
@@ -275,13 +284,13 @@ class WindscribeApi {
                         .put("connect_timeout", "8s"),
                 )
             }
-            if (city.hosts.size > 1) {
+            if (resolved.size > 1) {
                 arr.put(
                     JSONObject()
                         .put("type", "urltest")
                         .put("tag", tag)
                         .put("outbounds", JSONArray(tags))
-                        .put("url", testUrl)
+                        .put("url", "https://www.gstatic.com/generate_204")
                         .put("interval", "1m")
                         .put("tolerance", 150)
                         .put("interrupt_exist_connections", true),
@@ -291,30 +300,31 @@ class WindscribeApi {
         }
 
         /**
-         * A full sing-box config: a local mixed (SOCKS + HTTP) port, DNS over HTTPS through the
-         * proxy, UDP refused (the proxies carry TCP only). [bootstrapDns] resolves the proxies'
-         * own names ("local" = the system resolver). [hijackDns] answers DNS packets that come
-         * in through the SOCKS port (the Android TUN bridge).
+         * A full sing-box config: a local mixed (SOCKS + HTTP) port. Apps' DNS answers are fake
+         * addresses (198.18.0.0/15) so the site's name goes to the proxy, which looks it up on its
+         * side; Windscribe's own names go over DNS-over-HTTPS through the proxy. UDP is refused
+         * (the proxies carry TCP only). [hijackDns] answers DNS packets that come in through the
+         * SOCKS port (the Android TUN bridge).
          */
         fun buildConfig(
-            city: City,
+            resolved: List<Pair<String, String>>,
             cred: Credentials,
             port: Int,
-            bootstrapDns: String,
             hijackDns: Boolean,
+            workDir: String? = null,
             clashApi: String? = null,
-            setSystemProxy: Boolean = false,
         ): JSONObject {
-            val boot = if (bootstrapDns == "local") JSONObject().put("type", "local").put("tag", "bootstrap")
-            else JSONObject().put("type", "udp").put("tag", "bootstrap").put("server", bootstrapDns.ifBlank { "8.8.8.8" })
-            val outs = outbounds(city, cred)
+            require(resolved.isNotEmpty()) { "no server address" }
+            val outs = outbounds(resolved, cred)
             outs.put(JSONObject().put("type", "direct").put("tag", "direct"))
+            val suffixes = resolved.map { it.first.split('.').takeLast(2).joinToString(".") }.distinct()
             val rules = JSONArray().put(JSONObject().put("action", "sniff"))
-            if (hijackDns) rules.put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
+            if (hijackDns) {
+                rules.put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
+                rules.put(JSONObject().put("port", 53).put("action", "hijack-dns"))
+            }
             rules.put(JSONObject().put("ip_is_private", true).put("outbound", "direct"))
             rules.put(JSONObject().put("network", "udp").put("action", "reject"))
-            val inbound = JSONObject().put("type", "mixed").put("tag", "local").put("listen", "127.0.0.1").put("listen_port", port)
-            if (setSystemProxy) inbound.put("set_system_proxy", true)
             val cfg = JSONObject()
                 .put("log", JSONObject().put("level", "warn").put("timestamp", true))
                 .put(
@@ -322,20 +332,60 @@ class WindscribeApi {
                     JSONObject()
                         .put("servers", JSONArray()
                             .put(JSONObject().put("type", "https").put("tag", "remote").put("server", "1.1.1.1").put("detour", "proxy"))
-                            .put(boot))
-                        .put("rules", JSONArray().put(JSONObject().put("query_type", JSONArray().put("AAAA")).put("action", "predefined").put("rcode", "NOERROR")))
+                            .put(JSONObject().put("type", "fakeip").put("tag", "fake").put("inet4_range", "198.18.0.0/15")))
+                        .put("rules", JSONArray()
+                            .put(JSONObject().put("query_type", JSONArray().put("AAAA")).put("action", "predefined").put("rcode", "NOERROR"))
+                            .put(JSONObject().put("domain_suffix", JSONArray(suffixes)).put("action", "route").put("server", "remote"))
+                            .put(JSONObject().put("query_type", JSONArray().put("A")).put("action", "route").put("server", "fake").put("rewrite_ttl", 60)))
                         .put("final", "remote")
                         .put("strategy", "ipv4_only"),
                 )
-                .put("inbounds", JSONArray().put(inbound))
+                .put("inbounds", JSONArray().put(JSONObject().put("type", "mixed").put("tag", "local").put("listen", "127.0.0.1").put("listen_port", port)))
                 .put("outbounds", outs)
-                .put(
-                    "route",
-                    JSONObject().put("rules", rules).put("final", "proxy")
-                        .put("default_domain_resolver", JSONObject().put("server", "bootstrap").put("strategy", "prefer_ipv4")),
-                )
-            if (clashApi != null) cfg.put("experimental", JSONObject().put("clash_api", JSONObject().put("external_controller", clashApi)))
+                .put("route", JSONObject().put("rules", rules).put("final", "proxy").put("default_domain_resolver", "remote"))
+            val exp = JSONObject()
+            if (workDir != null) exp.put("cache_file", JSONObject().put("enabled", true).put("path", "$workDir/cache.db").put("store_fakeip", true))
+            if (clashApi != null) exp.put("clash_api", JSONObject().put("external_controller", clashApi))
+            if (exp.length() > 0) cfg.put("experimental", exp)
             return cfg
+        }
+
+        /**
+         * Ping like Windscribe's own picker: time of a verified TLS handshake on 443 to the
+         * city's first two hosts (best one), measured after the name lookup. 0 = no answer.
+         */
+        fun ping(hosts: List<String>): Int = hosts.take(2).map { h -> tlsMs(h) }.filter { it > 0 }.minOrNull() ?: 0
+
+        private fun tlsMs(host: String): Int = runCatching {
+            val ip = java.net.InetAddress.getAllByName(host).first { it is java.net.Inet4Address }
+            val t0 = System.nanoTime()
+            java.net.Socket(Proxy.NO_PROXY).use { raw ->
+                raw.connect(java.net.InetSocketAddress(ip, PROXY_PORT), 3000)
+                raw.soTimeout = 3000
+                val f = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
+                val tls = f.createSocket(raw, host, PROXY_PORT, true) as javax.net.ssl.SSLSocket
+                tls.startHandshake()
+                check(javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(host, tls.session))
+            }
+            ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+        }.getOrDefault(0)
+
+        /** Short list names: "Germany: Frankfurt", numbered when a city has several servers. */
+        fun shortNames(cities: List<City>): Map<String, String> {
+            val base = cities.associate { c -> c.id to (if (c.city.isBlank()) c.country else "${c.country}: ${c.city}") }
+            val out = HashMap<String, String>()
+            base.values.groupingBy { it }.eachCount().let { counts ->
+                val seen = HashMap<String, Int>()
+                cities.forEach { c ->
+                    val b = base.getValue(c.id)
+                    out[c.id] = if ((counts[b] ?: 1) > 1) {
+                        val n = (seen[b] ?: 0) + 1
+                        seen[b] = n
+                        "$b $n"
+                    } else b
+                }
+            }
+            return out
         }
 
         /** "Country, City" or "Country, City (Nick)" for lists. */

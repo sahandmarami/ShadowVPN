@@ -385,7 +385,7 @@ fun MozillaAccountsSheet(
 }
 
 /** The Windows app's version (keep in step with build.gradle.kts and the workflow's APP_VERSION). */
-const val APP_VERSION = "1.0.0"
+const val APP_VERSION = "1.0.1"
 
 /** Settings: language, accent, Mozilla connection mode, save logs, about. */
 @Composable

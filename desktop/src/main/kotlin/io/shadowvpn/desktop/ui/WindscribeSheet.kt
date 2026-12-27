@@ -269,9 +269,11 @@ fun WindscribeSheet(
                     selected = "auto"; onPick("auto")
                 }
                 val ordered = cities.sortedWith(compareBy({ val p = pings[it.id]; if (p == null) 1 else if (p > 0) 0 else 2 }, { pings[it.id]?.takeIf { p -> p > 0 } ?: Int.MAX_VALUE }))
+                val names = remember(cities) { WindscribeApi.shortNames(cities) }
+                val fastest = pings.filterValues { it > 0 }.minByOrNull { it.value }?.key
                 ordered.forEach { c ->
-                    val place = listOf(c.city, ShadowStyle.countryName(c.countryCode, c.country, fa)).filter { it.isNotBlank() }.joinToString(if (fa) "، " else ", ")
-                    CityRow(c.id, c.countryCode, place, c.nick, pings[c.id], selected == c.id, fa) {
+                    val name = (if (c.id == fastest) "⭐ " else "") + (names[c.id] ?: c.country)
+                    CityRow(c.id, c.countryCode, name, "", pings[c.id], selected == c.id, fa) {
                         selected = c.id; onPick(c.id)
                     }
                 }
@@ -293,10 +295,10 @@ private fun CityRow(id: String, cc: String, title: String, sub: String, ping: In
             .fillMaxWidth()
             .padding(vertical = 3.dp)
             .clip(RoundedCornerShape(13.dp))
-            .background(ShadowStyle.CardFill.copy(alpha = 0.8f))
-            .border(1.dp, if (selected) a1.copy(alpha = 0.7f) else ShadowStyle.CardBorder, RoundedCornerShape(13.dp))
+            .background(if (selected) Color(0xFF1E2A4A) else Color(0xFF18203A))
+            .border(if (selected) 1.2.dp else 0.dp, if (selected) ShadowStyle.Online.copy(alpha = 0.75f) else Color.Transparent, RoundedCornerShape(13.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (cc.length == 2) CountryFlag(cc, Modifier.width(30.dp))
@@ -308,8 +310,8 @@ private fun CityRow(id: String, cc: String, title: String, sub: String, ping: In
         }
         when {
             ping == null -> Unit
-            ping > 0 -> Text("$ping ms", color = if (ping < 600) ShadowStyle.Online else ShadowStyle.Busy, fontSize = 11.sp)
-            else -> Text(if (fa) "قطع" else "fail", color = ShadowStyle.Error, fontSize = 11.sp)
+            ping > 0 -> Text("$ping ms", color = if (ping < 150) ShadowStyle.Online else if (ping < 350) ShadowStyle.Busy else ShadowStyle.Error, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            else -> Text(if (fa) "بدون پاسخ" else "no reply", color = ShadowStyle.TextMuted, fontSize = 11.sp)
         }
         Spacer(Modifier.width(8.dp))
         Box(

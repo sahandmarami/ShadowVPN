@@ -1059,40 +1059,30 @@ fun LanternConfigsSheet(
                                         )
                                     }
                                 }
+                                val fastestTag = nonLanternNodes.filter { it.delayMs > 0 && it.status != ServerProbeStatus.FAILED }
+                                    .minByOrNull { it.delayMs }?.tag
                                 items(nonLanternNodes, key = { "other_${it.tag}" }) { node ->
+                                    // Simple rows: flag + a short name, ping on the side (no host, port or protocol).
                                     val title = when {
-                                        isV2RayMode -> node.serverName.ifBlank { node.tag }
+                                        isV2RayMode || isWindscribeMode -> node.serverName.ifBlank { node.tag }
                                         node.city.isNotBlank() && node.country.isNotBlank() -> "${node.city}, ${node.country}"
                                         node.country.isNotBlank() -> node.country
                                         node.city.isNotBlank() -> node.city
                                         else -> node.tag
                                     }
-                                    val sub = if (isMozillaMode) "" else if (isV2RayMode) "${node.serverHost}:${node.serverPort}" else listOfNotNull(
-                                        node.type.takeIf { it.isNotBlank() }?.uppercase(),
-                                        node.serverHost.takeIf { it.isNotBlank() },
-                                    ).joinToString(" • ").ifBlank { node.tag }
+                                    val sub = ""
                                     // V2Ray rows re-sort as each delay lands; the placement animation left
                                     // ghost / doubled rows mid-move, so they snap into place instead.
                                     Column(modifier = if (isV2RayMode) Modifier else Modifier.animateItem()) {
-                                        ServerConfigRow(
+                                        SimpleServerRow(
                                             flag = if (isV2RayMode) "⚡" else LanternServers.countryFlag(node.countryCode),
                                             title = title,
-                                            subtitle = sub,
-                                            // Real protocol label beside every non-Lantern
-                                            // config — no grouping.
-                                            protocolBadge = if (isMozillaMode) "" else node.protocolBadge,
-                                            protocolKind = "",
-                                            status = node.status,
                                             delayMs = node.delayMs,
+                                            failed = node.status == ServerProbeStatus.FAILED,
+                                            testing = node.isTesting || node.tag in testingTags,
                                             selected = !isAutoSelected && node.tag == selectedTag,
-                                            pulseAlpha = pulseAlpha,
-                                            copy = copy,
-                                            isAutoRow = false,
-                                            nodeCount = 0,
-                                            expanded = false,
-                                            onToggleExpand = null,
-                                            onTestSingle = onTestSingle?.let { test -> { test(node.tag) } },
-                                            isSingleTesting = node.isTesting || node.tag in testingTags,
+                                            fastest = node.tag == fastestTag,
+                                            fa = copy.protonFilterAll == "همه",
                                             onLongClick = if (isV2RayMode && onDeleteConfig != null) ({
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 onDeleteConfig(node.tag)
@@ -1544,5 +1534,63 @@ private fun ServerConfigRow(
                 }
             }
         }
+    }
+}
+
+
+/**
+ * A plain server row: a dark rounded card with the flag, a short name and the ping. Same look on
+ * every method's flat list (Mozilla, V2Ray, Windscribe).
+ */
+@Composable
+private fun SimpleServerRow(
+    flag: String,
+    title: String,
+    delayMs: Int,
+    failed: Boolean,
+    testing: Boolean,
+    selected: Boolean,
+    fastest: Boolean,
+    fa: Boolean,
+    onLongClick: (() -> Unit)?,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val green = Color(0xFF34D399)
+    val amber = Color(0xFFFBBF24)
+    val red = Color(0xFFF87171)
+    val muted = Color(0xFF8A94B3)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) Color(0xFF1E2A4A) else Color(0xFF18203A))
+            .border(if (selected) 1.2.dp else 0.dp, if (selected) green.copy(alpha = 0.75f) else Color.Transparent, shape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(text = flag, fontSize = 24.sp)
+        Text(
+            text = (if (fastest) "⭐ " else "") + title,
+            fontSize = 14.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = AimobixColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        when {
+            testing && delayMs <= 0 -> Text(if (fa) "…" else "…", fontSize = 13.sp, color = muted)
+            failed -> Text(if (fa) "بدون پاسخ" else "no reply", fontSize = 12.sp, color = muted)
+            delayMs > 0 -> Text(
+                text = "$delayMs ms",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (delayMs < 150) green else if (delayMs < 350) amber else red,
+            )
+        }
+        if (selected) Text("✓", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = green)
     }
 }

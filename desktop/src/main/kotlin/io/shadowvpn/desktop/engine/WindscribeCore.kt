@@ -128,7 +128,7 @@ object WindscribeCore {
             list.map { c ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
-                        val ms = listOf(tlsPing(c.hosts.first()), tlsPing(c.hosts.first())).filter { it > 0 }.minOrNull() ?: 0
+                        val ms = WindscribeApi.ping(c.hosts)
                         delays[c.id] = ms
                         onEach(c.id, ms)
                     }
@@ -137,25 +137,16 @@ object WindscribeCore {
         }
     }
 
-    private fun tlsPing(host: String): Int = runCatching {
-        val t0 = System.nanoTime()
-        Socket(Proxy.NO_PROXY).use { raw ->
-            raw.connect(InetSocketAddress(host, WindscribeApi.PROXY_PORT), 4000)
-            raw.soTimeout = 4000
-            val s = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, WindscribeApi.PROXY_PORT, true) as SSLSocket
-            s.use { it.startHandshake() }
-        }
-        ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
-    }.getOrDefault(0)
-
     /** Starts sing-box for [city]; null on success, else an error code / text. */
     suspend fun connect(city: WindscribeApi.City): String? = withContext(Dispatchers.IO) {
         val hash = load().optString("session")
         if (hash.isBlank()) return@withContext "signed_out"
         val cred = runCatching { api.credentials(hash) }.getOrElse { return@withContext "credentials: ${it.message}" }
-        AppLog.write("windscribe connect: ${WindscribeApi.label(city)} (${city.hosts.size} hosts)")
+        val resolved = WindscribeApi.resolve(city.hosts)
+        if (resolved.isEmpty()) return@withContext "dns"
+        AppLog.write("windscribe connect: ${WindscribeApi.label(city)} (${resolved.size}/${city.hosts.size} hosts)")
         V2RayCore.connectConfig { port, apiPort ->
-            WindscribeApi.buildConfig(city, cred, port, "local", hijackDns = false, clashApi = "127.0.0.1:$apiPort")
+            WindscribeApi.buildConfig(resolved, cred, port, hijackDns = false, workDir = dir.absolutePath.replace('\\', '/'), clashApi = "127.0.0.1:$apiPort")
         }
     }
 }

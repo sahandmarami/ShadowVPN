@@ -129,7 +129,9 @@ class WindscribeEngine : VpnMethodEngine {
 
     private fun items(c: Context): List<ServerConfigItem> {
         val sel = selectedId(c)
-        return usable(c).map { city ->
+        val list = usable(c)
+        val names = WindscribeApi.shortNames(list)
+        return list.map { city ->
             val d = delays[city.id]
             ServerConfigItem(
                 tag = city.id,
@@ -144,7 +146,7 @@ class WindscribeEngine : VpnMethodEngine {
                 isSelected = city.id == sel,
                 isLantern = false,
                 protocolBadge = if (city.proOnly) "PRO" else "HTTPS",
-                serverName = WindscribeApi.label(city),
+                serverName = names[city.id] ?: WindscribeApi.label(city),
             )
         }.sortedWith(compareBy({ it.country }, { it.city }))
     }
@@ -230,7 +232,7 @@ class WindscribeEngine : VpnMethodEngine {
             list.map { city ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
-                        val ms = listOf(tlsPing(city.hosts.first()), tlsPing(city.hosts.first())).filter { it > 0 }.minOrNull() ?: 0
+                        val ms = WindscribeApi.ping(city.hosts)
                         delays[city.id] = ms
                         cachedItems = cachedItems.map {
                             if (it.tag == city.id) it.copy(delayMs = ms, consecutiveFailures = if (ms > 0) 0 else 1, isTesting = false) else it
@@ -241,17 +243,6 @@ class WindscribeEngine : VpnMethodEngine {
             }.awaitAll()
         }
     }
-
-    private fun tlsPing(host: String): Int = runCatching {
-        val t0 = SystemClock.elapsedRealtime()
-        Socket(Proxy.NO_PROXY).use { raw ->
-            raw.connect(InetSocketAddress(host, WindscribeApi.PROXY_PORT), 4000)
-            raw.soTimeout = 4000
-            val s = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, WindscribeApi.PROXY_PORT, true) as SSLSocket
-            s.use { it.startHandshake() }
-        }
-        (SystemClock.elapsedRealtime() - t0).toInt().coerceAtLeast(1)
-    }.getOrDefault(0)
 
     override suspend fun selectServerConfig(tag: String, protocolFilter: String?) {
         val c = appContext() ?: return
@@ -304,18 +295,6 @@ class WindscribeEngine : VpnMethodEngine {
 
     private fun readTail(f: File): String = runCatching { f.readText().takeLast(600).trim() }.getOrDefault("")
 
-    private fun bootstrapDns(c: Context): String = runCatching {
-        val cm = c.getSystemService(ConnectivityManager::class.java)
-        val nets = cm.allNetworks.filter {
-            val caps = cm.getNetworkCapabilities(it)
-            caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }
-        val active = cm.activeNetwork?.takeIf { it in nets } ?: nets.firstOrNull()
-        val dns = active?.let { cm.getLinkProperties(it)?.dnsServers }.orEmpty()
-        (dns.firstOrNull { it is java.net.Inet4Address } ?: dns.firstOrNull())?.hostAddress
-    }.getOrNull()?.substringBefore('%')?.takeIf { it.isNotBlank() } ?: "8.8.8.8"
-
     override suspend fun start(
         vpnService: VpnService,
         createBuilder: () -> VpnService.Builder,
@@ -339,11 +318,17 @@ class WindscribeEngine : VpnMethodEngine {
             throw IllegalStateException("Windscribe: could not get the proxy login (${it.message})")
         }
 
+        // Look the proxies up now, before the tunnel exists (sing-box then dials their IPs).
+        ConnectTrace.record("Windscribe: looking up ${city.hosts.size} servers")
+        val resolved = WindscribeApi.resolve(city.hosts)
+        if (resolved.isEmpty()) {
+            throw IllegalStateException("Windscribe: couldn't look up this location's servers (DNS). Pick another location or check the internet.")
+        }
         val dir = File(c.filesDir, "windscribe").apply { mkdirs() }
         val port = freePort()
         val cfg = File(dir, "config.json")
         val log = File(dir, "sing-box.log")
-        cfg.writeText(WindscribeApi.buildConfig(city, cred, port, bootstrapDns(c), hijackDns = true).toString())
+        cfg.writeText(WindscribeApi.buildConfig(resolved, cred, port, hijackDns = true, workDir = dir.absolutePath).toString())
         SecureVault.restrictFilePermissions(cfg)
         ConnectTrace.record("Windscribe: starting sing-box (${WindscribeApi.label(city)})")
         val p = launch(c, cfg, dir, log)
