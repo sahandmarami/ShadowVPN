@@ -228,24 +228,37 @@ object V2RayCore {
     fun running(): Boolean = process?.isAlive == true
 
     /** Returns null on success, else an error text (English; the controller words it for the user). */
-    suspend fun connect(profile: V2RayProfile): String? = withContext(Dispatchers.IO) {
+    suspend fun connect(profile: V2RayProfile): String? {
+        AppLog.write("v2ray connect: ${profile.protocolLabel} ${profile.host}:${profile.port}")
+        return connectConfig { port, api ->
+            V2RayLinks.buildConfig(profile, port, bootstrapDns(), hijackDns = false, clashApi = "127.0.0.1:$api")
+        }
+    }
+
+    /**
+     * Runs sing-box with a config [build] makes for the local port and Clash API port, sets it as
+     * the Windows system proxy and waits for the port. Also used by the Windscribe method, so both
+     * share one process, one proxy port and the same clean-up. [build] may throw: "unsupported".
+     */
+    suspend fun connectConfig(build: (port: Int, apiPort: Int) -> JSONObject): String? = withContext(Dispatchers.IO) {
         if (!available()) return@withContext "engine_missing"
         stopBlocking()
         val work = File(dir, "run").apply { mkdirs() }
         port = freePort(DEFAULT_PORT)
         apiPort = freePort()
-        val json = runCatching {
-            V2RayLinks.buildConfig(profile, port, bootstrapDns(), hijackDns = false, clashApi = "127.0.0.1:$apiPort")
-        }.getOrElse { return@withContext "unsupported: ${it.message}" }
+        val json = runCatching { build(port, apiPort) }.getOrElse { return@withContext "unsupported: ${it.message}" }
         // sing-box sets the Windows proxy itself (WinINet, so browsers see it at once).
         if (AppPaths.isWindows) json.getJSONArray("inbounds").getJSONObject(0).put("set_system_proxy", true)
         val cfg = File(work, "config.json")
         cfg.writeText(json.toString(2))
         val log = File(AppPaths.logs, "sing-box.log")
-        AppLog.write("v2ray connect: ${profile.protocolLabel} ${profile.host}:${profile.port} on 127.0.0.1:$port")
+        AppLog.write("sing-box on 127.0.0.1:$port")
         val p = runCatching { launch(cfg, work, log) }.getOrElse { return@withContext "start: ${it.message}" }
         process = p
-        if (!waitPort(port, p, 10_000)) {
+        val up = waitPort(port, p, 10_000)
+        // The config can hold a proxy login (Windscribe); sing-box has read it by now.
+        if (up) runCatching { cfg.writeText("{}") }
+        if (!up) {
             val t = tail(log)
             stopBlocking()
             return@withContext "core: ${t.ifBlank { "no output" }}"

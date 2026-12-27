@@ -5,6 +5,7 @@ object MethodId {
     const val LANTERN = "lantern"
     const val PROTON = "proton"
     const val V2RAY = "v2ray"
+    const val WINDSCRIBE = "windscribe"
 }
 
 data class MethodInfo(
@@ -39,6 +40,12 @@ val Methods = listOf(
         "کانفیگ‌های خودتان (vless، vmess، trojan، ss، hy2) با هستهٔ sing-box",
         "Your own configs (vless, vmess, trojan, ss, hy2) on the sing-box core",
         "drawable/ic_method_v2ray.png", true,
+    ),
+    MethodInfo(
+        MethodId.WINDSCRIBE, "Windscribe", "Windscribe",
+        "با حساب Windscribe خودتان، پراکسی HTTPS روی پورت ۴۴۳",
+        "Your own Windscribe account, HTTPS proxies on port 443",
+        "drawable/ic_method_windscribe.png", true,
     ),
     MethodInfo(
         MethodId.PROTON, "پروتون", "Proton",

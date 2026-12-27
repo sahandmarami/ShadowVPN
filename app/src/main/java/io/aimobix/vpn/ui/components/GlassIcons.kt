@@ -771,13 +771,19 @@ fun V2RayGlassBadge(size: Dp = 38.dp) {
     )
 }
 
-/** The neon tile for a method id (Mozilla, Lantern, Proton, V2Ray). */
+/** The neon tile for a method id (Mozilla, Lantern, Proton, V2Ray, Windscribe). */
 @Composable
 fun MethodBadge(methodId: String, size: Dp = 38.dp) {
     when (methodId) {
         "proton" -> ProtonGlassBadge(size = size)
         "mozilla" -> MozillaGlassBadge(size = size)
         "v2ray" -> V2RayGlassBadge(size = size)
+        "windscribe" -> Image(
+            painter = painterResource(io.aimobix.vpn.R.drawable.ic_method_windscribe),
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.size(size).clip(RoundedCornerShape(percent = 22)),
+        )
         else -> LanternGlassBadge(size = size)
     }
 }

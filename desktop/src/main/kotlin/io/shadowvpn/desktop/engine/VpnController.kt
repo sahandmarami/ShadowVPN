@@ -26,6 +26,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
 
     /** Set when the screen should open the V2Ray configs sheet (no config yet). */
     var wantsV2RayConfigs by mutableStateOf(false)
+    /** Windscribe needs sign-in (or a location): the UI opens its sheet. */
+    var wantsWindscribe by mutableStateOf(false)
 
     private val lock = Mutex()
     private var poller: Job? = null
@@ -70,6 +72,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
     }
 
     fun selectMethod(id: String) {
+        if (id == MethodId.WINDSCRIBE && !WindscribeCore.signedIn()) wantsWindscribe = true
         val info = methodInfo(id)
         if (!info.available) return
         if (id == ui.method) return
@@ -105,6 +108,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             MethodId.MOZILLA -> connectMozilla()
             MethodId.LANTERN -> connectLantern()
             MethodId.V2RAY -> connectV2Ray()
+            MethodId.WINDSCRIBE -> connectWindscribe()
             else -> t("این روش هنوز روی ویندوز فعال نیست", "This method is not available on Windows yet")
         }
         if (err != null) {
@@ -165,7 +169,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         when (activeMethod ?: ui.method) {
             MethodId.MOZILLA -> runCatching { MozillaCore.power(false) }
             MethodId.LANTERN -> LanternService.disconnect()
-            MethodId.V2RAY -> kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
+            MethodId.V2RAY, MethodId.WINDSCRIBE -> kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
         }
         lanternWatch = LanternWatch()
         activeMethod = null
@@ -445,6 +449,87 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         return null
     }
 
+    // ---------------------------------------------------------------- Windscribe
+
+    private suspend fun connectWindscribe(): String? {
+        if (!V2RayCore.available()) return t("هستهٔ sing-box در این نسخه نیست", "The sing-box core is missing from this build")
+        if (!WindscribeCore.signedIn()) {
+            wantsWindscribe = true
+            return t("اول وارد حساب Windscribe شوید (یا ثبت‌نام کنید)", "Sign in to Windscribe first (or sign up)")
+        }
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
+        update { it.copy(detail = t("بررسی حساب Windscribe…", "Checking the Windscribe account…")) }
+        val acc = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { WindscribeCore.refresh() } }
+        acc.exceptionOrNull()?.let { e ->
+            AppLog.write("windscribe account check failed: ${e.message}")
+            return if ((e as? WindscribeApi.ApiException)?.code == -1)
+                t("به Windscribe وصل نشد. اینترنت را چک کنید یا کمی بعد دوباره امتحان کنید.", "Couldn't reach Windscribe. Check the internet or try again shortly.")
+            else t("Windscribe: ", "Windscribe: ") + e.message.orEmpty().take(160)
+        }
+        val account = acc.getOrNull()
+        if (account == null) {
+            wantsWindscribe = true
+            return t("نشست Windscribe تمام شده؛ دوباره وارد شوید", "The Windscribe session ended; sign in again")
+        }
+        if (account.maxBytes > 0 && account.usedBytes >= account.maxBytes) {
+            return t("حجم رایگان این ماه Windscribe تمام شده", "This month's free Windscribe data is used up")
+        }
+        if (WindscribeCore.cities().isEmpty()) WindscribeCore.reloadServers()
+        val city = WindscribeCore.selectedCity()
+        if (city == null) {
+            wantsWindscribe = true
+            return t("فهرست سرورهای Windscribe خالی است؛ «به‌روزرسانی» را بزنید", "No Windscribe locations yet; tap Update")
+        }
+        val label = WindscribeApi.label(city)
+        update { it.copy(detail = t("در حال اتصال به $label…", "Connecting to $label…")) }
+        WindscribeCore.connect(city)?.let { err ->
+            AppLog.write("windscribe connect failed: $err")
+            return when {
+                err == "signed_out" -> { wantsWindscribe = true; t("اول وارد حساب Windscribe شوید", "Sign in to Windscribe first") }
+                err == "engine_missing" -> t("هستهٔ sing-box در این نسخه نیست", "The sing-box core is missing from this build")
+                err.startsWith("credentials") -> t("Windscribe اطلاعات پراکسی را نداد؛ دوباره امتحان کنید.", "Windscribe did not give the proxy login; try again.")
+                else -> t("هستهٔ sing-box اجرا نشد: ", "The sing-box core did not start: ") + err.substringAfter(": ").take(200)
+            }
+        }
+        update { it.copy(detail = t("بررسی اتصال از طریق $label…", "Checking the connection through $label…")) }
+        val check = InternetCheck.check(15_000, V2RayCore.proxyAddress())
+        AppLog.write("windscribe internet check: ${if (check.ok) "ok ${check.url} ${check.ms}ms" else "failed ${check.url} ${check.error}"}")
+        if (!check.ok) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
+            WindscribeCore.delays[city.id] = 0
+            return t("سرور «$label» جواب نداد. موقعیت دیگری انتخاب کنید.", "“$label” did not answer. Pick another location.")
+        }
+        WindscribeCore.delays[city.id] = check.ms.toInt().coerceAtLeast(1)
+        v2rayLast = null
+        update {
+            it.copy(
+                selectionName = label,
+                notice = t(
+                    "Windscribe روی «پراکسی سیستم» وصل است: مرورگرها و برنامه‌هایی که پراکسی ویندوز را می‌پذیرند از آن رد می‌شوند. تماس صوتی و بازی (UDP) کار نمی‌کند.",
+                    "Windscribe is connected as the system proxy: browsers and apps that follow the Windows proxy go through it. Calls and games (UDP) don't work.",
+                ),
+            )
+        }
+        scope.launch {
+            val ip = PublicIp.lookup(V2RayCore.proxyAddress())
+            if (ip != null) update { it.copy(ip = ip) }
+        }
+        return null
+    }
+
+    fun setWindscribeCity(id: String) {
+        WindscribeCore.selectedId = id
+        if (ui.method == MethodId.WINDSCRIBE && ui.phase == Phase.CONNECTED) {
+            scope.launch {
+                lock.withLock {
+                    stopActive()
+                    connectLocked()
+                }
+            }
+        }
+    }
+
     fun setV2RayProfile(id: String) {
         V2RayCore.selectedId = id
         // Switching config while connected reconnects with the new one.
@@ -576,9 +661,9 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                         }
                         applyMozillaStatus(st)
                     }
-                    MethodId.V2RAY -> {
+                    MethodId.V2RAY, MethodId.WINDSCRIBE -> {
                         if (!V2RayCore.running()) {
-                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("هستهٔ V2Ray متوقف شد", "The V2Ray core stopped")) }
+                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("هستهٔ sing-box متوقف شد", "The sing-box core stopped")) }
                             V2RayCore.stopBlocking()
                             activeMethod = null
                             return@launch
@@ -628,7 +713,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 runCatching { MozillaCore.status() }.getOrNull()?.let { applyMozillaStatus(it) }
             } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.LANTERN) {
                 LanternService.status()?.let { applyLanternStatus(it) }
-            } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.V2RAY) {
+            } else if (ui.phase == Phase.CONNECTED && (ui.method == MethodId.V2RAY || ui.method == MethodId.WINDSCRIBE)) {
                 val ip = PublicIp.lookup(V2RayCore.proxyAddress())
                 if (ip != null) update { it.copy(ip = ip) }
             } else {

@@ -68,3 +68,11 @@ retain attribution notices for both **Aimobix** (`NOTICE`) and upstream componen
 
 - Files: `desktop/src/main/resources/flags/*.png`, from https://flagcdn.com (flag images are in the public domain).
 
+
+## Windscribe method
+
+- Shadow VPN's own code (Apache-2.0) talks to Windscribe's account API with the person's own
+  Windscribe account and connects to Windscribe's HTTPS proxy servers through the bundled
+  sing-box core. No code from other Windscribe clients is included.
+- Shadow VPN is not made, affiliated with or endorsed by Windscribe Limited. "Windscribe" is
+  their trademark; use of their service follows Windscribe's own terms.

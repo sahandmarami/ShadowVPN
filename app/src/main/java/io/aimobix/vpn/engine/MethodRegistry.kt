@@ -18,6 +18,8 @@ object MethodRegistry {
         io.aimobix.vpn.mozilla.MozillaEngine(),
         // V2Ray: the user's own configs on the bundled sing-box core.
         io.aimobix.vpn.engine.v2ray.V2RayEngine(),
+        // Windscribe: the person's own Windscribe account on its HTTPS proxies (port 443), via sing-box.
+        io.aimobix.vpn.engine.windscribe.WindscribeEngine(),
         // DnsScannerEngine temporarily removed from the roster (user request, 2026-12-15):
         // its classes stay in the tree, only the method entry is unregistered.
         // Future methods plug in here seamlessly without modifying UI screens.

@@ -95,6 +95,9 @@ fun MethodsRibbon(
     protonLoggedIn: Boolean = false,
     onOpenProtonAuth: () -> Unit = {},
     onOpenProtonAccount: () -> Unit = {},
+    showWindscribeAccount: Boolean = false,
+    windscribeUser: String = "",
+    onOpenWindscribeAccount: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -328,7 +331,7 @@ fun MethodsRibbon(
                 }
 
                 val fa = language == AppLanguage.FA
-                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings
+                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings || showWindscribeAccount
                 if (hasTools) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Column(
@@ -351,6 +354,13 @@ fun MethodsRibbon(
                                 title = if (protonLoggedIn) copy.protonConnectedAccount else copy.protonAuthButton,
                                 value = "",
                                 onClick = if (protonLoggedIn) onOpenProtonAccount else onOpenProtonAuth,
+                            )
+                        }
+                        if (showWindscribeAccount) {
+                            MethodToolRow(
+                                title = if (fa) "حساب Windscribe" else "Windscribe account",
+                                value = windscribeUser.ifBlank { if (fa) "ورود / ثبت‌نام" else "Sign in / Sign up" },
+                                onClick = onOpenWindscribeAccount,
                             )
                         }
                         if (showConfigs) {

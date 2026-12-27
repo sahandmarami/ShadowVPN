@@ -105,6 +105,7 @@ fun LanternConfigsSheet(
     isProtonMode: Boolean = false,
     isMozillaMode: Boolean = false,
     isV2RayMode: Boolean = false,
+    isWindscribeMode: Boolean = false,
     onAddConfig: (() -> Unit)? = null,
     onDeleteConfig: ((String) -> Unit)? = null,
     activeConfigTag: String = "",
@@ -320,6 +321,7 @@ fun LanternConfigsSheet(
                                     isProtonMode -> copy.protonConfigsTitle
                                     isMozillaMode -> if (copy.protonFilterAll == "همه") "سرورهای موزیلا" else "Mozilla locations"
                                     isV2RayMode -> if (copy.protonFilterAll == "همه") "کانفیگ‌های V2Ray" else "V2Ray configs"
+                                    isWindscribeMode -> if (copy.protonFilterAll == "همه") "سرورهای Windscribe" else "Windscribe locations"
                                     else -> copy.configsSheetTitle
                                 },
                                 fontSize = 15.sp,
@@ -334,6 +336,7 @@ fun LanternConfigsSheet(
                                     isProtonMode -> "WireGuard • OpenVPN UDP • OpenVPN TCP"
                                     isMozillaMode -> if (copy.protonFilterAll == "همه") "${configs.count { !it.isAuto }} موقعیت" else "${configs.count { !it.isAuto }} locations"
                                     isV2RayMode -> if (copy.protonFilterAll == "همه") "${configs.size} کانفیگ" else "${configs.size} configs"
+                                    isWindscribeMode -> if (copy.protonFilterAll == "همه") "${configs.size} موقعیت • HTTPS 443" else "${configs.size} locations • HTTPS 443"
                                     else -> "${lanternGroups.size} • ${configs.size} ${copy.configsEndpointsLabel}"
                                 },
                                 fontSize = 10.sp,
@@ -631,6 +634,10 @@ fun LanternConfigsSheet(
                             if (copy.protonFilterAll == "همه")
                                 "موزیلا کشور را انتخاب می‌کند، نه شهر دقیق؛ تغییر سرور در اتصال بعدی اعمال می‌شود."
                             else "Mozilla selects a country, not a specific city; changes apply on reconnect."
+                        } else if (isWindscribeMode) {
+                            if (copy.protonFilterAll == "همه")
+                                "پراکسی HTTPS ویندسکرایب روی پورت ۴۴۳؛ تماس صوتی و بازی (UDP) کار نمی‌کند. «به‌روزرسانی» فهرست را تازه و پینگ می‌گیرد."
+                            else "Windscribe HTTPS proxies on port 443; calls and games (UDP) don't work. Update refreshes the list and pings it."
                         } else if (isV2RayMode) {
                             if (copy.protonFilterAll == "همه")
                                 "لینک vless / vmess / trojan / ss / hy2 یا لینک اشتراک را اضافه کنید. برای حذف، روی کانفیگ نگه دارید."
@@ -1004,6 +1011,7 @@ fun LanternConfigsSheet(
                                 text = when {
                                     isTesting -> copy.configsTesting
                                     isV2RayMode -> if (copy.protonFilterAll == "همه") "هنوز کانفیگی اضافه نشده؛ «+ افزودن» را بزنید." else "No configs yet; tap “+ Add”."
+                                    isWindscribeMode -> if (copy.protonFilterAll == "همه") "اول وارد حساب Windscribe شوید، بعد «به‌روزرسانی» را بزنید." else "Sign in to Windscribe first, then tap Update."
                                     else -> copy.configsEmpty
                                 },
                                 fontSize = 12.5.sp,

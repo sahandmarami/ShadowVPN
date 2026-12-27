@@ -157,6 +157,8 @@ fun MethodSheet(
     onOpenLanternServers: () -> Unit = {},
     onOpenV2Ray: () -> Unit = {},
     v2rayCount: Int = 0,
+    onOpenWindscribe: () -> Unit = {},
+    windscribeUser: String = "",
 ) {
     ShadowSheet(visible, onDismiss, if (fa) "روش اتصال" else "Connection method") {
         val a1 = ShadowStyle.accent1
@@ -218,6 +220,16 @@ fun MethodSheet(
         if (selected == MethodId.LANTERN) {
             Spacer(Modifier.height(8.dp))
             ActionPill(label = if (fa) "سرورهای لنترن" else "Lantern servers", color = a2, modifier = Modifier.fillMaxWidth(), onClick = onOpenLanternServers)
+        }
+        if (selected == MethodId.WINDSCRIBE) {
+            Spacer(Modifier.height(8.dp))
+            ActionPill(
+                label = if (windscribeUser.isNotBlank()) (if (fa) "حساب و سرورهای Windscribe" else "Windscribe account & locations") + " · $windscribeUser"
+                else (if (fa) "ورود / ثبت‌نام Windscribe" else "Windscribe sign in / sign up"),
+                color = a2,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenWindscribe,
+            )
         }
         if (selected == MethodId.V2RAY) {
             Spacer(Modifier.height(8.dp))

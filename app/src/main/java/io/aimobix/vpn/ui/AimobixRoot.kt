@@ -95,6 +95,7 @@ import io.aimobix.vpn.ui.components.MethodSettingsSheet
 import io.aimobix.vpn.ui.components.MozillaBrowserSignIn
 import io.aimobix.vpn.ui.components.MozillaAccountsDialog
 import io.aimobix.vpn.ui.components.V2RayAddDialog
+import io.aimobix.vpn.ui.components.WindscribeAccountDialog
 import io.aimobix.vpn.ui.components.V2RayDeleteDialog
 import io.aimobix.vpn.engine.v2ray.V2RayEngine
 import io.aimobix.vpn.ui.components.MozillaSignInDialog
@@ -158,6 +159,11 @@ fun AimobixRoot(
     var mozAccountsOpen by remember { mutableStateOf(false) }
     var v2rayAddOpen by remember { mutableStateOf(false) }
     var v2rayDeleteTag by remember { mutableStateOf<String?>(null) }
+    var windscribeOpen by remember { mutableStateOf(false) }
+    val windscribeInfo by io.aimobix.vpn.engine.windscribe.WindscribeAccount.info.collectAsState()
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { io.aimobix.vpn.engine.windscribe.WindscribeAccount.current(context.applicationContext) } }
+    }
     var mozillaAccountCount by remember { mutableStateOf<Int?>(null) }
     var mozSignInOpen by remember { mutableStateOf(false) }
     var mozBrowserOpen by remember { mutableStateOf(false) }
@@ -475,7 +481,7 @@ fun AimobixRoot(
     val isProtonSelected = activeMethod.id == ProtonEngine.ID
 
     val anyOverlayOpen = methodsOpen || configsOpen || methodSettingsOpen || youtubeChooserOpen ||
-        mozAccountsOpen || mozSignInOpen || mozBrowserOpen || protonAuthOpen || protonAccessStep != ProtonAccessStep.IDLE
+        mozAccountsOpen || mozSignInOpen || mozBrowserOpen || protonAuthOpen || windscribeOpen || protonAccessStep != ProtonAccessStep.IDLE
     val backdropBlurModifier = if (anyOverlayOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.blur(18.dp)
     } else {
@@ -739,6 +745,7 @@ fun AimobixRoot(
                 isProtonMode = isProtonSelected,
                 isMozillaMode = activeMethod.id == MozillaEngine.ID,
                 isV2RayMode = activeMethod.id == V2RayEngine.ID,
+                isWindscribeMode = activeMethod.id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID,
                 onAddConfig = { v2rayAddOpen = true },
                 onDeleteConfig = { tag -> v2rayDeleteTag = tag },
                 activeConfigTag = if (
@@ -789,11 +796,13 @@ fun AimobixRoot(
                 onTestAll = when {
                     isProtonSelected -> { protocolFilter -> AimobixVpnService.testServers(context, ProtonEngine.ID, protocolFilter) }
                     activeMethod.id == V2RayEngine.ID -> { protocolFilter -> AimobixVpnService.testServers(context, V2RayEngine.ID, protocolFilter) }
+                    activeMethod.id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID -> { protocolFilter -> AimobixVpnService.testServers(context, io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID, protocolFilter) }
                     else -> null
                 },
                 onTestSingle = when {
                     isProtonSelected -> { tag -> AimobixVpnService.testSingleServer(context, ProtonEngine.ID, tag) }
                     activeMethod.id == V2RayEngine.ID -> { tag -> AimobixVpnService.testSingleServer(context, V2RayEngine.ID, tag) }
+                    activeMethod.id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID -> { tag -> AimobixVpnService.testSingleServer(context, io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID, tag) }
                     else -> null
                 },
                 onExportOvpn = if (isProtonSelected) {
@@ -984,6 +993,20 @@ fun AimobixRoot(
                 onAdded = { AimobixVpnService.refreshServers(context, V2RayEngine.ID, fetchRemote = false) },
                 onDismiss = { v2rayAddOpen = false },
             )
+            WindscribeAccountDialog(
+                visible = windscribeOpen,
+                language = settings.language,
+                onSignedIn = {
+                    windscribeOpen = false
+                    // Fetch this account's locations and ping them right away.
+                    AimobixVpnService.refreshServers(context, io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID, fetchRemote = true)
+                },
+                onSignedOut = {
+                    windscribeOpen = false
+                    AimobixVpnService.refreshServers(context, io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID, fetchRemote = false)
+                },
+                onDismiss = { windscribeOpen = false },
+            )
             // A newer version on GitHub: offered once per app run.
             io.aimobix.vpn.ui.components.AppUpdateDialog(language = settings.language)
             V2RayDeleteDialog(
@@ -1164,6 +1187,10 @@ fun AimobixRoot(
                 onSelectMethod = { id ->
                     preferencesStore.setSelectedMethod(id)
                     methodsOpen = false
+                    // Windscribe needs the person's own account: offer sign-in / sign-up right away.
+                    if (id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID && windscribeInfo == null &&
+                        !io.aimobix.vpn.engine.windscribe.WindscribeAccount.isSignedIn(context)
+                    ) windscribeOpen = true
                 },
                 onDismiss = { methodsOpen = false },
                 showConfigs = activeMethod.supportsConfigs &&
@@ -1182,6 +1209,12 @@ fun AimobixRoot(
                 protonLoggedIn = protonState.isLoggedIn,
                 onOpenProtonAuth = openProtonAuthAction,
                 onOpenProtonAccount = openProtonAccountAction,
+                showWindscribeAccount = activeMethod.id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID,
+                windscribeUser = windscribeInfo?.username.orEmpty(),
+                onOpenWindscribeAccount = {
+                    methodsOpen = false
+                    windscribeOpen = true
+                },
             )
 
             // Shadow VPN: no bottom dock. Home has a Settings entry; Settings has a back arrow

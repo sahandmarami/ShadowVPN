@@ -160,6 +160,7 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
     var showSettings by remember { mutableStateOf(false) }
     var showSignIn by remember { mutableStateOf(false) }
     var showV2Ray by remember { mutableStateOf(false) }
+    var showWindscribe by remember { mutableStateOf(false) }
     var showLanternServers by remember { mutableStateOf(false) }
     var showUpdate by remember { mutableStateOf(false) }
     val ui = controller.ui
@@ -180,6 +181,12 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
         if (controller.wantsV2RayConfigs) {
             showV2Ray = true
             controller.wantsV2RayConfigs = false
+        }
+    }
+    LaunchedEffect(controller.wantsWindscribe) {
+        if (controller.wantsWindscribe) {
+            showWindscribe = true
+            controller.wantsWindscribe = false
         }
     }
     LaunchedEffect(controller.wantsMozillaSignIn) {
@@ -220,6 +227,7 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                             when {
                                 ui.method == MethodId.MOZILLA && (ui.mozillaAccounts ?: 0) > 0 -> showServers = true
                                 ui.method == MethodId.V2RAY -> showV2Ray = true
+                                ui.method == MethodId.WINDSCRIBE -> showWindscribe = true
                                 ui.method == MethodId.LANTERN -> showLanternServers = true
                                 else -> showMethods = true
                             }
@@ -268,12 +276,20 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                     onOpenLanternServers = { showMethods = false; showLanternServers = true },
                     onOpenV2Ray = { showMethods = false; showV2Ray = true },
                     v2rayCount = remember(showMethods) { io.shadowvpn.desktop.engine.V2RayCore.profiles().size },
+                    onOpenWindscribe = { showMethods = false; showWindscribe = true },
+                    windscribeUser = remember(showMethods, showWindscribe) { io.shadowvpn.desktop.engine.WindscribeCore.info()?.username.orEmpty() },
                 )
                 V2RaySheet(
                     visible = showV2Ray,
                     fa = fa,
                     onPick = { controller.setV2RayProfile(it) },
                     onDismiss = { showV2Ray = false },
+                )
+                io.shadowvpn.desktop.ui.WindscribeSheet(
+                    visible = showWindscribe,
+                    fa = fa,
+                    onPick = { controller.setWindscribeCity(it) },
+                    onDismiss = { showWindscribe = false },
                 )
                 LanternServersSheet(
                     visible = showLanternServers,

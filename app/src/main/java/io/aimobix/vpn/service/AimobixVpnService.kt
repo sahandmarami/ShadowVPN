@@ -93,6 +93,7 @@ class AimobixVpnService : VpnService() {
         ProtonEngine.ID -> getString(R.string.vpn_notification_connecting_proton)
         MOZILLA_METHOD_ID -> getString(R.string.vpn_notification_connecting_mozilla)
         "v2ray" -> getString(R.string.vpn_notification_connecting_v2ray)
+        "windscribe" -> getString(R.string.vpn_notification_connecting_windscribe)
         else -> getString(R.string.vpn_notification_connecting)
     }
 
@@ -100,6 +101,7 @@ class AimobixVpnService : VpnService() {
         ProtonEngine.ID -> getString(R.string.vpn_notification_connected_proton)
         MOZILLA_METHOD_ID -> getString(R.string.vpn_notification_connected_mozilla)
         "v2ray" -> getString(R.string.vpn_notification_connected_v2ray)
+        "windscribe" -> getString(R.string.vpn_notification_connected_windscribe)
         else -> getString(R.string.vpn_notification_connected)
     }
 
