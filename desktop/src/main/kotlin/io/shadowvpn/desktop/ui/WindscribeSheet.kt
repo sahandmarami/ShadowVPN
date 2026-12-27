@@ -129,6 +129,8 @@ fun WindscribeSheet(
         return when {
             e is WindscribeApi.ApiException && e.code == -1 ->
                 if (fa) "به Windscribe وصل نشد. اینترنت را چک کنید یا اول با روش دیگری وصل شوید." else "Couldn't reach Windscribe. Check the internet, or connect with another method first."
+            e is WindscribeApi.ApiException && e.code == 707 ->
+                if (fa) "Windscribe چند دقیقه صبر می‌خواهد (تلاش زیاد). کمی بعد دوباره امتحان کنید." else "Windscribe asks you to wait a few minutes (too many tries). Try again shortly."
             m.contains("password", true) || m.contains("username", true) || m.contains("credentials", true) ->
                 if (fa) "نام کاربری یا رمز درست نیست." else "Wrong username or password."
             else -> "Windscribe: " + m.take(160)

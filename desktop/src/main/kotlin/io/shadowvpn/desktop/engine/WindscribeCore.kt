@@ -57,7 +57,7 @@ object WindscribeCore {
         return try {
             api.account(hash).let { it.copy(authHash = it.authHash.ifBlank { hash }) }.also { saveAccount(it) }
         } catch (e: WindscribeApi.ApiException) {
-            if (e.code != -1 && (e.code in 700..799 || e.message.orEmpty().contains("session", true))) {
+            if (e.code != -1 && (e.code == 701 || e.code == 702 || e.message.orEmpty().contains("session", true))) {
                 signOutLocal()
                 null
             } else throw e

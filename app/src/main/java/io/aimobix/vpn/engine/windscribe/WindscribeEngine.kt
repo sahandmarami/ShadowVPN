@@ -506,7 +506,7 @@ object WindscribeAccount {
             api.account(hash).also { save(c, it.copy(authHash = it.authHash.ifBlank { hash })) }
         } catch (e: WindscribeApi.ApiException) {
             // A rejected session (not a network error) means sign in again.
-            if (e.code != -1 && (e.code in 700..799 || e.message.orEmpty().contains("session", true))) {
+            if (e.code != -1 && (e.code == 701 || e.code == 702 || e.message.orEmpty().contains("session", true))) {
                 signOutLocal(c)
                 null
             } else throw e
