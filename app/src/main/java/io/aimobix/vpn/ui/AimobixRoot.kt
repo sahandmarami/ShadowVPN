@@ -159,6 +159,13 @@ fun AimobixRoot(
     var mozAccountsOpen by remember { mutableStateOf(false) }
     var v2rayAddOpen by remember { mutableStateOf(false) }
     var v2rayDeleteTag by remember { mutableStateOf<String?>(null) }
+    var dnsAddOpen by remember { mutableStateOf(false) }
+    var googleSetupOpen by remember { mutableStateOf(false) }
+    var googleBrowserOpen by remember { mutableStateOf(false) }
+    val googleConfigured by io.aimobix.vpn.engine.google.GoogleRelayHolder.configured.collectAsState()
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { io.aimobix.vpn.engine.google.GoogleRelayHolder.get(context.applicationContext) } }
+    }
     var windscribeOpen by remember { mutableStateOf(false) }
     val windscribeInfo by io.aimobix.vpn.engine.windscribe.WindscribeAccount.info.collectAsState()
     LaunchedEffect(Unit) {
@@ -481,7 +488,7 @@ fun AimobixRoot(
     val isProtonSelected = activeMethod.id == ProtonEngine.ID
 
     val anyOverlayOpen = methodsOpen || configsOpen || methodSettingsOpen || youtubeChooserOpen ||
-        mozAccountsOpen || mozSignInOpen || mozBrowserOpen || protonAuthOpen || windscribeOpen || protonAccessStep != ProtonAccessStep.IDLE
+        mozAccountsOpen || mozSignInOpen || mozBrowserOpen || protonAuthOpen || windscribeOpen || dnsAddOpen || googleSetupOpen || googleBrowserOpen || protonAccessStep != ProtonAccessStep.IDLE
     val backdropBlurModifier = if (anyOverlayOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.blur(18.dp)
     } else {
@@ -578,7 +585,11 @@ fun AimobixRoot(
                             onOpenMozillaAccounts = { mozAccountsOpen = true },
                             onConnectToggle = {
                                 showReconnectNotice = false
-                                when (vpnState.phase) {
+                                // Google: no VPN — Connect opens Shadow VPN's own browser (or the setup first).
+                                if (settings.selectedMethodId == io.aimobix.vpn.engine.google.GoogleEngine.ID) {
+                                    if (io.aimobix.vpn.engine.google.GoogleRelayHolder.isConfigured(context.applicationContext)) googleBrowserOpen = true
+                                    else googleSetupOpen = true
+                                } else when (vpnState.phase) {
                                     ConnectionPhase.CONNECTED, ConnectionPhase.CONNECTING -> {
                                         if (vpnState.activeMethodId != settings.selectedMethodId)
                                             onRequestConnect(settings.selectedMethodId, settings.smartRouting)
@@ -744,9 +755,12 @@ fun AimobixRoot(
                 copy = copy,
                 isProtonMode = isProtonSelected,
                 isMozillaMode = activeMethod.id == MozillaEngine.ID,
-                isV2RayMode = activeMethod.id == V2RayEngine.ID,
+                isV2RayMode = activeMethod.id == V2RayEngine.ID || activeMethod.id == io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID,
+                isDnsMode = activeMethod.id == io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID,
                 isWindscribeMode = activeMethod.id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID,
-                onAddConfig = { v2rayAddOpen = true },
+                onAddConfig = {
+                    if (activeMethod.id == io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID) dnsAddOpen = true else v2rayAddOpen = true
+                },
                 onDeleteConfig = { tag -> v2rayDeleteTag = tag },
                 activeConfigTag = if (
                     isProtonSelected && vpnState.phase == ConnectionPhase.CONNECTED &&
@@ -796,12 +810,14 @@ fun AimobixRoot(
                 onTestAll = when {
                     isProtonSelected -> { protocolFilter -> AimobixVpnService.testServers(context, ProtonEngine.ID, protocolFilter) }
                     activeMethod.id == V2RayEngine.ID -> { protocolFilter -> AimobixVpnService.testServers(context, V2RayEngine.ID, protocolFilter) }
+                    activeMethod.id == io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID -> { protocolFilter -> AimobixVpnService.testServers(context, io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID, protocolFilter) }
                     activeMethod.id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID -> { protocolFilter -> AimobixVpnService.testServers(context, io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID, protocolFilter) }
                     else -> null
                 },
                 onTestSingle = when {
                     isProtonSelected -> { tag -> AimobixVpnService.testSingleServer(context, ProtonEngine.ID, tag) }
                     activeMethod.id == V2RayEngine.ID -> { tag -> AimobixVpnService.testSingleServer(context, V2RayEngine.ID, tag) }
+                    activeMethod.id == io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID -> { tag -> AimobixVpnService.testSingleServer(context, io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID, tag) }
                     activeMethod.id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID -> { tag -> AimobixVpnService.testSingleServer(context, io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID, tag) }
                     else -> null
                 },
@@ -1007,6 +1023,23 @@ fun AimobixRoot(
                 },
                 onDismiss = { windscribeOpen = false },
             )
+            io.aimobix.vpn.ui.components.DnsAddDialog(
+                visible = dnsAddOpen,
+                language = settings.language,
+                onAdded = { AimobixVpnService.refreshServers(context, io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID, fetchRemote = false) },
+                onDismiss = { dnsAddOpen = false },
+            )
+            io.aimobix.vpn.ui.components.GoogleSetupDialog(
+                visible = googleSetupOpen,
+                language = settings.language,
+                onReady = {},
+                onDismiss = { googleSetupOpen = false },
+            )
+            io.aimobix.vpn.ui.components.GoogleBrowserDialog(
+                visible = googleBrowserOpen,
+                language = settings.language,
+                onDismiss = { googleBrowserOpen = false },
+            )
             // A newer version on GitHub: offered once per app run.
             io.aimobix.vpn.ui.components.AppUpdateDialog(language = settings.language)
             V2RayDeleteDialog(
@@ -1016,8 +1049,13 @@ fun AimobixRoot(
                     val tag = v2rayDeleteTag
                     v2rayDeleteTag = null
                     if (tag != null) {
-                        val engine = MethodRegistry.engineFor(V2RayEngine.ID) as? V2RayEngine
-                        scope.launch { engine?.deleteProfile(context.applicationContext, tag) }
+                        if (activeMethod.id == io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID) {
+                            val dns = MethodRegistry.engineFor(io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine.ID) as? io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine
+                            scope.launch { dns?.deleteProfile(context.applicationContext, tag) }
+                        } else {
+                            val engine = MethodRegistry.engineFor(V2RayEngine.ID) as? V2RayEngine
+                            scope.launch { engine?.deleteProfile(context.applicationContext, tag) }
+                        }
                     }
                 },
                 onDismiss = { v2rayDeleteTag = null },
@@ -1191,6 +1229,9 @@ fun AimobixRoot(
                     if (id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID && windscribeInfo == null &&
                         !io.aimobix.vpn.engine.windscribe.WindscribeAccount.isSignedIn(context)
                     ) windscribeOpen = true
+                    if (id == io.aimobix.vpn.engine.google.GoogleEngine.ID &&
+                        !io.aimobix.vpn.engine.google.GoogleRelayHolder.isConfigured(context.applicationContext)
+                    ) googleSetupOpen = true
                 },
                 onDismiss = { methodsOpen = false },
                 showConfigs = activeMethod.supportsConfigs &&
@@ -1214,6 +1255,16 @@ fun AimobixRoot(
                 onOpenWindscribeAccount = {
                     methodsOpen = false
                     windscribeOpen = true
+                },
+                showGoogleTools = activeMethod.id == io.aimobix.vpn.engine.google.GoogleEngine.ID,
+                googleConfigured = googleConfigured,
+                onOpenGoogleSetup = {
+                    methodsOpen = false
+                    googleSetupOpen = true
+                },
+                onOpenGoogleBrowser = {
+                    methodsOpen = false
+                    googleBrowserOpen = true
                 },
             )
 

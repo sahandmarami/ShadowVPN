@@ -159,6 +159,8 @@ fun MethodSheet(
     v2rayCount: Int = 0,
     onOpenWindscribe: () -> Unit = {},
     windscribeUser: String = "",
+    onOpenDns: () -> Unit = {},
+    onOpenGoogle: () -> Unit = {},
 ) {
     ShadowSheet(visible, onDismiss, if (fa) "روش اتصال" else "Connection method") {
         val a1 = ShadowStyle.accent1
@@ -230,6 +232,14 @@ fun MethodSheet(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onOpenWindscribe,
             )
+        }
+        if (selected == MethodId.DNS) {
+            Spacer(Modifier.height(8.dp))
+            ActionPill(label = if (fa) "کانفیگ‌های DNS" else "DNS configs", color = a2, modifier = Modifier.fillMaxWidth(), onClick = onOpenDns)
+        }
+        if (selected == MethodId.GOOGLE) {
+            Spacer(Modifier.height(8.dp))
+            ActionPill(label = if (fa) "راه‌اندازی گوگل (Apps Script)" else "Google setup (Apps Script)", color = a2, modifier = Modifier.fillMaxWidth(), onClick = onOpenGoogle)
         }
         if (selected == MethodId.V2RAY) {
             Spacer(Modifier.height(8.dp))
@@ -385,7 +395,7 @@ fun MozillaAccountsSheet(
 }
 
 /** The Windows app's version (keep in step with build.gradle.kts and the workflow's APP_VERSION). */
-const val APP_VERSION = "1.0.1"
+const val APP_VERSION = "1.0.2"
 
 /** Settings: language, accent, Mozilla connection mode, save logs, about. */
 @Composable

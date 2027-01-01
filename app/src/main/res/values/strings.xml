@@ -12,5 +12,7 @@
     <string name="vpn_notification_connected_v2ray">Protected via V2Ray</string>
     <string name="vpn_notification_connecting_windscribe">Connecting via Windscribe…</string>
     <string name="vpn_notification_connected_windscribe">Protected via Windscribe</string>
+    <string name="vpn_notification_connecting_dns">Connecting via DNS tunnel…</string>
+    <string name="vpn_notification_connected_dns">Protected via DNS tunnel</string>
     <string name="vpn_action_disconnect">Disconnect</string>
 </resources>

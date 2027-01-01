@@ -98,6 +98,10 @@ fun MethodsRibbon(
     showWindscribeAccount: Boolean = false,
     windscribeUser: String = "",
     onOpenWindscribeAccount: () -> Unit = {},
+    showGoogleTools: Boolean = false,
+    googleConfigured: Boolean = false,
+    onOpenGoogleSetup: () -> Unit = {},
+    onOpenGoogleBrowser: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -331,7 +335,7 @@ fun MethodsRibbon(
                 }
 
                 val fa = language == AppLanguage.FA
-                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings || showWindscribeAccount
+                val hasTools = showMozillaAccounts || showProtonAccount || showConfigs || showMethodSettings || showWindscribeAccount || showGoogleTools
                 if (hasTools) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Column(
@@ -361,6 +365,18 @@ fun MethodsRibbon(
                                 title = if (fa) "حساب Windscribe" else "Windscribe account",
                                 value = windscribeUser.ifBlank { if (fa) "ورود / ثبت‌نام" else "Sign in / Sign up" },
                                 onClick = onOpenWindscribeAccount,
+                            )
+                        }
+                        if (showGoogleTools) {
+                            MethodToolRow(
+                                title = if (fa) "راه‌اندازی Apps Script" else "Apps Script setup",
+                                value = if (googleConfigured) (if (fa) "آماده ✓" else "Ready ✓") else (if (fa) "یک‌بار، رایگان" else "Once, free"),
+                                onClick = onOpenGoogleSetup,
+                            )
+                            if (googleConfigured) MethodToolRow(
+                                title = if (fa) "مرورگر گوگل" else "Google browser",
+                                value = if (fa) "باز کردن" else "Open",
+                                onClick = onOpenGoogleBrowser,
                             )
                         }
                         if (showConfigs) {

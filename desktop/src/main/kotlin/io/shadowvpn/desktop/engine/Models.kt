@@ -6,6 +6,8 @@ object MethodId {
     const val PROTON = "proton"
     const val V2RAY = "v2ray"
     const val WINDSCRIBE = "windscribe"
+    const val DNS = "dns"
+    const val GOOGLE = "google"
 }
 
 data class MethodInfo(
@@ -46,6 +48,18 @@ val Methods = listOf(
         "با حساب Windscribe خودتان، پراکسی HTTPS روی پورت ۴۴۳",
         "Your own Windscribe account, HTTPS proxies on port 443",
         "drawable/ic_method_windscribe.png", true,
+    ),
+    MethodInfo(
+        MethodId.DNS, "DNS", "DNS",
+        "تونل DNS (DNSTT / Slipstream) برای قطعی اینترنت بین‌الملل",
+        "DNS tunnel (DNSTT / Slipstream) for international-internet cuts",
+        "drawable/ic_method_dns.png", true,
+    ),
+    MethodInfo(
+        MethodId.GOOGLE, "گوگل", "Google",
+        "رله با Apps Script حساب گوگل خودتان (فقط وب)",
+        "Relay through your own Google Apps Script (web only)",
+        "drawable/ic_method_google.png", true,
     ),
     MethodInfo(
         MethodId.PROTON, "پروتون", "Proton",

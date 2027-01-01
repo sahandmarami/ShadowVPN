@@ -107,10 +107,14 @@ val hasReleaseSigning =
         releaseKeyPassword != null
 
 val aimobixVersionCode = (System.getenv("AIMOBIX_VERSION_CODE")?.toIntOrNull() ?: 1).coerceAtLeast(1)
-// Public versionCode = 40 + CI run number. The previous repo's last build (v1.3.0) shipped
-// versionCode 40 and run numbering restarted at 1 in the public repo, so updates keep counting up.
-val shadowVersionCodeBase = 40
-val shadowVersionCode = shadowVersionCodeBase + aimobixVersionCode
+// User-facing version. versionCode is derived from it so every release is strictly higher than
+// anything shipped before (1.0.1 and older used 40 + CI run number, i.e. < 100):
+//   1.0.2 -> 10002000 + run (0..999). Same code for every ABI build, so the arm64, v7a and
+//   universal APKs of one release can replace each other in either direction.
+val shadowVersionName = "1.0.2"
+val shadowVersionCode = shadowVersionName.split('.').map { it.toInt() }.let { (ma, mi, pa) ->
+    (ma * 10000 + mi * 100 + pa) * 1000 + (aimobixVersionCode % 1000)
+}
 
 android {
     namespace = "io.aimobix.vpn"
@@ -122,7 +126,7 @@ android {
         targetSdk = 36
         versionCode = shadowVersionCode
         // Keep the user-facing version clean; versionCode still increases for updates.
-        versionName = "1.0.1"
+        versionName = shadowVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -174,6 +178,9 @@ android {
         getByName("main") {
             // V2Ray method: sing-box release binaries, fetched by fetchSingBox (below).
             jniLibs.srcDir(singBoxJniDir)
+            // DNS method: dnstt-client (libdnstt.so) and slipstream-client (libslipstream.so)
+            // executables per ABI, built by CI into app/dnstunnel-bin/<abi>/ (not in git).
+            jniLibs.srcDir(file("dnstunnel-bin"))
             java.srcDir(if (hasLanternAar) "src/lanternFull/java" else "src/lanternPreview/java")
         java.srcDir(if (hasMozillaCoreAar) "src/mozillaCore/java" else "src/mozillaPreview/java")
         }
@@ -235,6 +242,8 @@ android {
             useLegacyPackaging = true
             // sing-box is an executable, not a JNI library: ship it byte for byte.
             keepDebugSymbols += "**/libsingbox.so"
+            keepDebugSymbols += "**/libdnstt.so"
+            keepDebugSymbols += "**/libslipstream.so"
             excludes += listOf("**/x86/**", "**/x86_64/**", "**/mips/**", "**/mips64/**")
         }
         resources {
@@ -250,19 +259,8 @@ android {
     sourceSets.getByName("main").assets.srcDir(rootProject.file("engine"))
 }
 
-// Assign distinct monotonic versionCodes per ABI split so arm64-v8a & armeabi-v7a coexist cleanly.
-val abiVersionOffsets = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2)
-androidComponents {
-    onVariants { variant ->
-        variant.outputs.forEach { output ->
-            val abi = output.filters
-                .find { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
-                ?.identifier
-            val offset = abiVersionOffsets[abi] ?: 0
-            output.versionCode.set(shadowVersionCode + offset)
-        }
-    }
-}
+// No per-ABI versionCode offsets: the three APKs are built with abiFilters (not AGP splits),
+// so they carry the same versionCode and can replace each other.
 
 dependencies {
     if (hasLanternAar) {

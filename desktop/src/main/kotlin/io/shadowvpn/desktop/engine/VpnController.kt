@@ -28,6 +28,10 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
     var wantsV2RayConfigs by mutableStateOf(false)
     /** Windscribe needs sign-in (or a location): the UI opens its sheet. */
     var wantsWindscribe by mutableStateOf(false)
+    /** DNS needs a config: the UI opens its sheet. */
+    var wantsDnsConfigs by mutableStateOf(false)
+    /** Google needs its one-time setup (or the certificate): the UI opens its sheet. */
+    var wantsGoogleSetup by mutableStateOf(false)
 
     private val lock = Mutex()
     private var poller: Job? = null
@@ -73,6 +77,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
 
     fun selectMethod(id: String) {
         if (id == MethodId.WINDSCRIBE && !WindscribeCore.signedIn()) wantsWindscribe = true
+        if (id == MethodId.DNS && DnsTunnelCore.profiles().isEmpty()) wantsDnsConfigs = true
+        if (id == MethodId.GOOGLE && !GoogleCore.configured()) wantsGoogleSetup = true
         val info = methodInfo(id)
         if (!info.available) return
         if (id == ui.method) return
@@ -109,6 +115,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             MethodId.LANTERN -> connectLantern()
             MethodId.V2RAY -> connectV2Ray()
             MethodId.WINDSCRIBE -> connectWindscribe()
+            MethodId.DNS -> connectDns()
+            MethodId.GOOGLE -> connectGoogle()
             else -> t("این روش هنوز روی ویندوز فعال نیست", "This method is not available on Windows yet")
         }
         if (err != null) {
@@ -170,6 +178,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             MethodId.MOZILLA -> runCatching { MozillaCore.power(false) }
             MethodId.LANTERN -> LanternService.disconnect()
             MethodId.V2RAY, MethodId.WINDSCRIBE -> kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
+            MethodId.DNS -> kotlinx.coroutines.withContext(Dispatchers.IO) { DnsTunnelCore.stopBlocking() }
+            MethodId.GOOGLE -> kotlinx.coroutines.withContext(Dispatchers.IO) { GoogleCore.stopBlocking() }
         }
         lanternWatch = LanternWatch()
         activeMethod = null
@@ -519,6 +529,98 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         return null
     }
 
+    // ---------------------------------------------------------------- DNS tunnel
+
+    private suspend fun connectDns(): String? {
+        if (!V2RayCore.available()) return t("هستهٔ sing-box در این نسخه نیست", "The sing-box core is missing from this build")
+        val profile = DnsTunnelCore.selectedProfile()
+        if (profile == null) {
+            wantsDnsConfigs = true
+            return t("اول یک کانفیگ DNS (DNSTT / Slipstream) اضافه کنید", "Add a DNS config (DNSTT / Slipstream) first")
+        }
+        if (!DnsTunnelCore.clientAvailable(profile)) return t("کلاینت ${profile.transportLabel} در این نسخه نیست", "The ${profile.transportLabel} client is missing from this build")
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
+        update { it.copy(detail = t("در حال پیدا کردن ریزالور برای ${profile.domain}…", "Finding resolvers for ${profile.domain}…")) }
+        val found = DnsTunnelCore.scan(profile, 4, 400)
+        var ms = 0
+        var used = ""
+        for ((res, _) in found.take(6)) {
+            update { it.copy(detail = t("امتحان تونل از $res…", "Trying the tunnel via $res…")) }
+            ms = DnsTunnelCore.tryPath(profile, res, null, null)
+            if (ms > 0) { used = res; break }
+        }
+        if (ms <= 0 && profile.transport == "dnstt") {
+            for (doh in DnsTunnelLinks.DOH_FALLBACKS) {
+                update { it.copy(detail = t("امتحان از طریق DoH…", "Trying over DoH…")) }
+                ms = DnsTunnelCore.tryPath(profile, null, doh, null)
+                if (ms > 0) { used = doh; break }
+            }
+            if (ms <= 0) for (dot in DnsTunnelLinks.DOT_FALLBACKS) {
+                update { it.copy(detail = t("امتحان از طریق DoT…", "Trying over DoT…")) }
+                ms = DnsTunnelCore.tryPath(profile, null, null, dot)
+                if (ms > 0) { used = dot; break }
+            }
+        }
+        if (ms <= 0) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { DnsTunnelCore.stopBlocking() }
+            DnsTunnelCore.delays[profile.id] = 0
+            return if (found.isEmpty()) t("هیچ ریزالوری به ${profile.domain} نرسید؛ این کانفیگ از کار افتاده یا دامنه‌اش بسته شده. کانفیگ دیگری امتحان کنید.", "No resolver reaches ${profile.domain}; the config may be dead or blocked. Try another config.")
+            else t("ریزالورها جواب دادند ولی تونل ترافیک نبرد («${profile.name}»). کانفیگ دیگری امتحان کنید.", "Resolvers answer but the tunnel carried no traffic (“${profile.name}”). Try another config.")
+        }
+        DnsTunnelCore.delays[profile.id] = ms
+        v2rayLast = null
+        AppLog.write("dns connected: ${profile.domain} via $used (${ms}ms)")
+        update {
+            it.copy(
+                selectionName = profile.name,
+                notice = t(
+                    "تونل DNS روی «پراکسی سیستم» وصل است (کند ولی در قطعی اینترنت بین‌الملل کار می‌کند). تماس صوتی و بازی (UDP) کار نمی‌کند.",
+                    "The DNS tunnel is connected as the system proxy (slow, but works when international links are cut). Calls and games (UDP) don't work.",
+                ),
+            )
+        }
+        return null
+    }
+
+    fun setDnsProfile(id: String) {
+        DnsTunnelCore.selectedId = id
+        if (ui.method == MethodId.DNS && ui.phase == Phase.CONNECTED) {
+            scope.launch { lock.withLock { stopActive(); connectLocked() } }
+        }
+    }
+
+    // ---------------------------------------------------------------- Google relay
+
+    private suspend fun connectGoogle(): String? {
+        if (!GoogleCore.configured()) {
+            wantsGoogleSetup = true
+            return t("اول روش گوگل را راه‌اندازی کنید (Apps Script، یک بار)", "Set up the Google method first (Apps Script, once)")
+        }
+        if (AppPaths.isWindows && !kotlinx.coroutines.withContext(Dispatchers.IO) { GoogleCore.caInstalled() }) {
+            wantsGoogleSetup = true
+            return t("اول «نصب گواهی» را در راه‌اندازی گوگل بزنید", "Tap “Install certificate” in the Google setup first")
+        }
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
+        update { it.copy(detail = t("بررسی Apps Script از طریق گوگل…", "Checking your Apps Script through Google…")) }
+        GoogleCore.test()?.let { err ->
+            AppLog.write("google test failed: $err")
+            return t("رلهٔ گوگل جواب نداد: ", "The Google relay did not answer: ") + err.take(200)
+        }
+        kotlinx.coroutines.withContext(Dispatchers.IO) { GoogleCore.start() }
+        update {
+            it.copy(
+                selectionName = "Apps Script",
+                notice = t(
+                    "گوگل روی «پراکسی سیستم» وصل است: فقط صفحه‌های وب مرورگرهایی که پراکسی ویندوز را می‌پذیرند (Chrome، Edge). کند است و سهمیهٔ روزانهٔ گوگل دارد؛ ویدئو و دانلود بزرگ مناسب نیست.",
+                    "Google is connected as the system proxy: web pages in browsers that follow the Windows proxy (Chrome, Edge). Slow, with a daily Google quota; not for video or big downloads.",
+                ),
+            )
+        }
+        return null
+    }
+
     fun setWindscribeCity(id: String) {
         WindscribeCore.selectedId = id
         if (ui.method == MethodId.WINDSCRIBE && ui.phase == Phase.CONNECTED) {
@@ -662,6 +764,22 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                         }
                         applyMozillaStatus(st)
                     }
+                    MethodId.DNS -> {
+                        if (!DnsTunnelCore.running()) {
+                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("تونل DNS قطع شد", "The DNS tunnel stopped")) }
+                            DnsTunnelCore.stopBlocking()
+                            activeMethod = null
+                            return@launch
+                        }
+                    }
+                    MethodId.GOOGLE -> {
+                        if (!GoogleCore.running()) {
+                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("رلهٔ گوگل متوقف شد", "The Google relay stopped")) }
+                            GoogleCore.stopBlocking()
+                            activeMethod = null
+                            return@launch
+                        }
+                    }
                     MethodId.V2RAY, MethodId.WINDSCRIBE -> {
                         if (!V2RayCore.running()) {
                             update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("هستهٔ sing-box متوقف شد", "The sing-box core stopped")) }
@@ -714,7 +832,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                 runCatching { MozillaCore.status() }.getOrNull()?.let { applyMozillaStatus(it) }
             } else if (ui.phase == Phase.CONNECTED && ui.method == MethodId.LANTERN) {
                 LanternService.status()?.let { applyLanternStatus(it) }
-            } else if (ui.phase == Phase.CONNECTED && (ui.method == MethodId.V2RAY || ui.method == MethodId.WINDSCRIBE)) {
+            } else if (ui.phase == Phase.CONNECTED && (ui.method == MethodId.V2RAY || ui.method == MethodId.WINDSCRIBE || ui.method == MethodId.DNS)) {
                 val ip = PublicIp.lookup(V2RayCore.proxyAddress())
                 if (ip != null) update { it.copy(ip = ip) }
             } else {
@@ -757,6 +875,8 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         poller?.cancel()
         if (activeMethod == MethodId.LANTERN) LanternService.disconnectBlocking()
         V2RayCore.stopBlocking()
+        runCatching { DnsTunnelCore.stopBlocking() }
+        runCatching { GoogleCore.stopBlocking() }
         LanternLogTail.stop()
         MozillaCore.shutdown()
     }

@@ -94,6 +94,7 @@ class AimobixVpnService : VpnService() {
         MOZILLA_METHOD_ID -> getString(R.string.vpn_notification_connecting_mozilla)
         "v2ray" -> getString(R.string.vpn_notification_connecting_v2ray)
         "windscribe" -> getString(R.string.vpn_notification_connecting_windscribe)
+        "dns" -> getString(R.string.vpn_notification_connecting_dns)
         else -> getString(R.string.vpn_notification_connecting)
     }
 
@@ -102,6 +103,7 @@ class AimobixVpnService : VpnService() {
         MOZILLA_METHOD_ID -> getString(R.string.vpn_notification_connected_mozilla)
         "v2ray" -> getString(R.string.vpn_notification_connected_v2ray)
         "windscribe" -> getString(R.string.vpn_notification_connected_windscribe)
+        "dns" -> getString(R.string.vpn_notification_connected_dns)
         else -> getString(R.string.vpn_notification_connected)
     }
 

@@ -106,6 +106,7 @@ fun LanternConfigsSheet(
     isMozillaMode: Boolean = false,
     isV2RayMode: Boolean = false,
     isWindscribeMode: Boolean = false,
+    isDnsMode: Boolean = false,
     onAddConfig: (() -> Unit)? = null,
     onDeleteConfig: ((String) -> Unit)? = null,
     activeConfigTag: String = "",
@@ -320,6 +321,7 @@ fun LanternConfigsSheet(
                                 text = when {
                                     isProtonMode -> copy.protonConfigsTitle
                                     isMozillaMode -> if (copy.protonFilterAll == "همه") "سرورهای موزیلا" else "Mozilla locations"
+                                    isDnsMode -> if (copy.protonFilterAll == "همه") "کانفیگ‌های DNS" else "DNS configs"
                                     isV2RayMode -> if (copy.protonFilterAll == "همه") "کانفیگ‌های V2Ray" else "V2Ray configs"
                                     isWindscribeMode -> if (copy.protonFilterAll == "همه") "سرورهای Windscribe" else "Windscribe locations"
                                     else -> copy.configsSheetTitle
@@ -638,6 +640,10 @@ fun LanternConfigsSheet(
                             if (copy.protonFilterAll == "همه")
                                 "پراکسی HTTPS ویندسکرایب روی پورت ۴۴۳؛ تماس صوتی و بازی (UDP) کار نمی‌کند. «به‌روزرسانی» فهرست را تازه و پینگ می‌گیرد."
                             else "Windscribe HTTPS proxies on port 443; calls and games (UDP) don't work. Update refreshes the list and pings it."
+                        } else if (isDnsMode) {
+                            if (copy.protonFilterAll == "همه")
+                                "تونل DNS برای قطعی اینترنت بین‌الملل (کند ولی کار می‌کند). کانفیگ DNSTT / Slipstream اضافه کنید؛ ریزالور خودکار پیدا می‌شود. عدد کنار هر کانفیگ، پینگ بهترین ریزالور است. برای حذف نگه دارید."
+                            else "DNS tunnel for international-internet cuts (slow but works). Add DNSTT / Slipstream configs; resolvers are found automatically. The number is the best resolver's ping. Long-press to delete."
                         } else if (isV2RayMode) {
                             if (copy.protonFilterAll == "همه")
                                 "لینک vless / vmess / trojan / ss / hy2 یا لینک اشتراک را اضافه کنید. برای حذف، روی کانفیگ نگه دارید."
@@ -1010,6 +1016,7 @@ fun LanternConfigsSheet(
                             Text(
                                 text = when {
                                     isTesting -> copy.configsTesting
+                                    isDnsMode -> if (copy.protonFilterAll == "همه") "هنوز کانفیگ DNS ندارید؛ «+ افزودن» را بزنید و کانفیگ DNSTT یا Slipstream را از کانال‌ها بچسبانید." else "No DNS configs yet; tap “+ Add” and paste a DNSTT or Slipstream config."
                                     isV2RayMode -> if (copy.protonFilterAll == "همه") "هنوز کانفیگی اضافه نشده؛ «+ افزودن» را بزنید." else "No configs yet; tap “+ Add”."
                                     isWindscribeMode -> if (copy.protonFilterAll == "همه") "اول وارد حساب Windscribe شوید، بعد «به‌روزرسانی» را بزنید." else "Sign in to Windscribe first, then tap Update."
                                     else -> copy.configsEmpty
@@ -1075,7 +1082,7 @@ fun LanternConfigsSheet(
                                     // ghost / doubled rows mid-move, so they snap into place instead.
                                     Column(modifier = if (isV2RayMode) Modifier else Modifier.animateItem()) {
                                         SimpleServerRow(
-                                            flag = if (isV2RayMode) "⚡" else LanternServers.countryFlag(node.countryCode),
+                                            flag = if (isDnsMode) "📡" else if (isV2RayMode) "⚡" else LanternServers.countryFlag(node.countryCode),
                                             title = title,
                                             delayMs = node.delayMs,
                                             failed = node.status == ServerProbeStatus.FAILED,

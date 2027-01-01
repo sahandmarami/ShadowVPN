@@ -98,7 +98,7 @@ fun CountryFlag(code: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PingText(ms: Int?, fa: Boolean) {
+internal fun PingText(ms: Int?, fa: Boolean) {
     when {
         ms == null -> Unit
         ms > 0 -> Text("$ms ms", color = if (ms < 600) ShadowStyle.Online else ShadowStyle.Busy, fontSize = 11.sp)
@@ -107,7 +107,7 @@ private fun PingText(ms: Int?, fa: Boolean) {
 }
 
 @Composable
-private fun SelectDot(selected: Boolean) {
+internal fun SelectDot(selected: Boolean) {
     val a1 = ShadowStyle.accent1
     val a2 = ShadowStyle.accent2
     Box(

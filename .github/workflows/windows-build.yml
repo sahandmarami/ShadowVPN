@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - "desktop/**"
+      - "engine/dnstunnel/**"
+      - ".github/workflows/windows-build.yml"
   workflow_dispatch:
     inputs:
       publish_release:
@@ -18,7 +20,12 @@ env:
   MOZILLA_CORE_SHA: "d42be7573ae36d512dd178b54b61304174a53c3e"
   # Version the core and the TUN service report to each other (upstream release at that commit).
   MOZILLA_CORE_VERSION: "1.0.24"
-  APP_VERSION: "1.0.1"
+  APP_VERSION: "1.0.2"
+  # DNS method clients: dnstt (public domain) built here; slipstream-rust v0.1.1 official
+  # Windows release (Apache-2.0), pinned by SHA-256.
+  DNSTT_SHA: "0c5c52a57d899c05428c116898941761a2ed83c2"
+  SLIPSTREAM_VERSION: "v0.1.1"
+  SLIPSTREAM_SHA256: "7efc45bafab08aebacba10aa19562793de29dcd67e89f75ce8a3942b8da1e59e"
   SING_BOX_VERSION: "1.14.11"
   SING_BOX_SHA256: "8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405"
   GOTOOLCHAIN: auto
@@ -119,11 +126,37 @@ jobs:
           find sb-dl -iname 'LICENSE*' -exec cp {} engines-out/sing-box-LICENSE.txt \; -quit
           ls -l engines-out/sing-box.exe
 
+      - name: Set up Go (dnstt)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+
+      - name: Build dnstt-client.exe and fetch slipstream-client.exe (DNS method)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p engines-out dns-dl
+          git clone -q https://www.bamsoftware.com/git/dnstt.git "$RUNNER_TEMP/dnstt"
+          git -C "$RUNNER_TEMP/dnstt" checkout -q --detach "$DNSTT_SHA"
+          (cd "$RUNNER_TEMP/dnstt" && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/engines-out/dnstt-client.exe" ./dnstt-client)
+          Z=slipstream-windows-x86_64.zip
+          curl -fsSL -o "dns-dl/$Z" "https://github.com/Mygod/slipstream-rust/releases/download/${SLIPSTREAM_VERSION}/$Z"
+          (cd dns-dl && echo "${SLIPSTREAM_SHA256}  $Z" | sha256sum -c -)
+          (cd dns-dl && 7z x -y "$Z" >/dev/null)
+          find dns-dl -name 'slipstream-client.exe' -exec cp {} engines-out/slipstream-client.exe \;
+          # slipstream-client.exe links VCRUNTIME140.dll: ship it beside the exe (redistributable).
+          cp /c/Windows/System32/vcruntime140.dll engines-out/ 2>/dev/null || true
+          ls -l engines-out/dnstt-client.exe engines-out/slipstream-client.exe
+
       - name: Stage engines into desktop/resources/windows
         run: |
           set -euo pipefail
           cp engines-out/*.exe engines-out/lantern-version.txt desktop/resources/windows/
           cp engines-out/sing-box-LICENSE.txt desktop/resources/windows/ 2>/dev/null || true
+          cp engines-out/vcruntime140.dll desktop/resources/windows/ 2>/dev/null || true
+          mkdir -p desktop/resources/windows/dnstunnel
+          cp engine/dnstunnel/* desktop/resources/windows/dnstunnel/
           ls -l desktop/resources/windows
 
       - name: Set up JDK 21

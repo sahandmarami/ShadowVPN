@@ -1,0 +1,3 @@
+# Shadow VPN · public DNS-tunnel configs (DNSTT / Slipstream).
+# One config per line: slipnet://… or dnst://… links, or "domain + public key" blocks.
+# Only configs published for free public use belong here. Lines starting with # are ignored.

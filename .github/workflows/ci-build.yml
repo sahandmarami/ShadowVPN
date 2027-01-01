@@ -30,6 +30,10 @@ on:
 # with gomobile into app/libs/core.aar for the Mozilla method.
 env:
   ARMAN_VPN_SHA: "d42be7573ae36d512dd178b54b61304174a53c3e"
+  # DNS method clients. dnstt (public domain / CC0, www.bamsoftware.com/git/dnstt.git, v1.20260501.0)
+  # and slipstream-rust (Apache-2.0, github.com/Mygod/slipstream-rust, tag v0.1.1).
+  DNSTT_SHA: "0c5c52a57d899c05428c116898941761a2ed83c2"
+  SLIPSTREAM_SHA: "c7b265c11dd13d6dfd601bc81d54d61ee9bdde23"
 
 permissions:
   contents: write
@@ -664,6 +668,76 @@ jobs:
             echo "AIMOBIX_KEY_PASSWORD=${KEY_PASSWORD}"
           } >> "${GITHUB_ENV}"
 
+      - name: Restore cached DNS tunnel clients (dnstt + slipstream)
+        id: dnstunnel-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/dnstunnel-bin
+          key: dnstunnel-bin-v1-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
+
+      - name: Set up Go (dnstt)
+        if: steps.dnstunnel-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+
+      - name: Build dnstt-client (static linux/arm64 + linux/arm, runs on Android)
+        if: steps.dnstunnel-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone -q https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt
+          git -C /tmp/dnstt checkout -q --detach "${DNSTT_SHA}"
+          cd /tmp/dnstt
+          mkdir -p "${GITHUB_WORKSPACE}/app/dnstunnel-bin/arm64-v8a" "${GITHUB_WORKSPACE}/app/dnstunnel-bin/armeabi-v7a"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "${GITHUB_WORKSPACE}/app/dnstunnel-bin/arm64-v8a/libdnstt.so" ./dnstt-client
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags "-s -w" -o "${GITHUB_WORKSPACE}/app/dnstunnel-bin/armeabi-v7a/libdnstt.so" ./dnstt-client
+          ls -l "${GITHUB_WORKSPACE}"/app/dnstunnel-bin/*/
+
+      - name: Set up Rust (slipstream)
+        if: steps.dnstunnel-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Build slipstream-client for Android (cargo-ndk, vendored OpenSSL)
+        id: slipstream
+        if: steps.dnstunnel-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/28.2.13676358"
+          export ANDROID_PLATFORM=android-24
+          cargo install cargo-ndk --locked >/tmp/cargo-ndk.log 2>&1 || { tail -20 /tmp/cargo-ndk.log; exit 1; }
+          git clone -q https://github.com/Mygod/slipstream-rust /tmp/slipstream
+          git -C /tmp/slipstream checkout -q --detach "${SLIPSTREAM_SHA}"
+          git -C /tmp/slipstream submodule update -q --init --recursive
+          cd /tmp/slipstream
+          build_one() {
+            local ABI="$1" TRIPLE="$2"
+            export ANDROID_ABI="${ABI}"
+            export PICOQUIC_BUILD_DIR="/tmp/picoquic-${ABI}"
+            export PICOQUIC_BUILD_DIR_OVERRIDE="/tmp/picoquic-${ABI}"
+            cargo ndk -t "${ABI}" -P 24 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build > "/tmp/slip-${ABI}.log" 2>&1 || {
+              echo "::warning title=slipstream ${ABI}::$(tail -n 25 /tmp/slip-${ABI}.log | tr '\n' ' ' | cut -c1-900)"
+              return 1
+            }
+            cp "target/${TRIPLE}/release/slipstream-client" "${GITHUB_WORKSPACE}/app/dnstunnel-bin/${ABI}/libslipstream.so"
+          }
+          build_one arm64-v8a aarch64-linux-android
+          rm -rf /tmp/picoquic-arm64-v8a .picoquic-build
+          build_one armeabi-v7a armv7-linux-androideabi
+          file "${GITHUB_WORKSPACE}"/app/dnstunnel-bin/*/libslipstream.so || true
+          ls -l "${GITHUB_WORKSPACE}"/app/dnstunnel-bin/*/
+
+      - name: Save DNS tunnel clients cache
+        if: steps.dnstunnel-cache.outputs.cache-hit != 'true' && steps.slipstream.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: app/dnstunnel-bin
+          key: dnstunnel-bin-v1-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -766,7 +840,20 @@ jobs:
               ls -la /tmp/stage-*.apk 2>/dev/null || true
               exit 1
             fi
-            cp "${SRC}" "${OUT}"
+            # Re-align every entry (native libs on 16 KB pages) and re-sign v1+v2+v3 (no v4 .idsig),
+            # so the APK installs on 4 KB and 16 KB page devices and on installers that read only
+            # the JAR (v1) certificate (Honor / Huawei).
+            "${BUILD_TOOLS}/zipalign" -f -P 16 4 "${SRC}" "${OUT}.aligned"
+            if [[ -n "${AIMOBIX_KEYSTORE_PATH:-}" && -f "${AIMOBIX_KEYSTORE_PATH}" ]]; then
+              "${BUILD_TOOLS}/apksigner" sign --ks "${AIMOBIX_KEYSTORE_PATH}" --ks-key-alias "${AIMOBIX_KEY_ALIAS}" \
+                --ks-pass env:AIMOBIX_KEYSTORE_PASSWORD --key-pass env:AIMOBIX_KEY_PASSWORD \
+                --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled true \
+                --v3-signing-enabled true --v4-signing-enabled false \
+                --out "${OUT}" "${OUT}.aligned"
+              rm -f "${OUT}.aligned" "${OUT}.idsig"
+            else
+              mv "${OUT}.aligned" "${OUT}"
+            fi
             unzip -tq "${OUT}" >/dev/null
             local BADGING ABIS
             BADGING=$("${BUILD_TOOLS}/aapt2" dump badging "${OUT}")
@@ -787,8 +874,23 @@ jobs:
               echo "::error title=APK Manifest::${NAME} unexpected testOnly"
               exit 1
             fi
-            "${BUILD_TOOLS}/zipalign" -c 4 "${OUT}"
-            "${BUILD_TOOLS}/apksigner" verify --verbose --min-sdk-version 21 --max-sdk-version 36 --print-certs "${OUT}" >/dev/null
+            "${BUILD_TOOLS}/zipalign" -c -P 16 4 "${OUT}"
+            SIGINFO=$("${BUILD_TOOLS}/apksigner" verify --verbose --min-sdk-version 24 --max-sdk-version 36 --print-certs "${OUT}")
+            for scheme in "v1 scheme (JAR signing): true" "v2 scheme (APK Signature Scheme v2): true" "v3 scheme (APK Signature Scheme v3): true"; do
+              if ! echo "${SIGINFO}" | grep -q "${scheme}"; then
+                echo "::error title=APK Signature::${NAME} not verified with ${scheme%%:*}"
+                exit 1
+              fi
+            done
+            VC=$(echo "${BADGING}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+            if [[ -z "${VC}" || "${VC}" -lt 10002000 ]]; then
+              echo "::error title=APK Version::${NAME} versionCode ${VC} must be >= 10002000 (above every old build)"
+              exit 1
+            fi
+            if echo "${BADGING}" | grep -q "install-location:'auto'\|install-location:'preferExternal'"; then
+              echo "::error title=APK Manifest::${NAME} must install to internal storage only"
+              exit 1
+            fi
             python3 - "${OUT}" "${WANT}" "${FORBID}" <<'PYAPK'
           import sys, zipfile
           path, want, forbid = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -808,6 +910,10 @@ jobs:
                   assert b'Java_mz_Seq_init' in b, f'{path}:{n}: Java_mz_Seq_init missing (device would crash)'
                   assert b'Java_go_' not in b, f'{path}:{n}: unshaded go JNI symbol present'
                   assert b'Java_mz_Universe__1init' in b, f'{path}:{n}: Universe JNI init missing'
+              for w in [x for x in want.split(',') if x]:
+                  assert f'lib/{w}/libdnstt.so' in names, f'{path}: DNS method client libdnstt.so missing for {w}'
+                  if f'lib/{w}/libslipstream.so' not in names:
+                      print(f'::warning title=APK::{path.split("/")[-1]}: no slipstream client for {w} (DNS method uses dnstt only)')
               bridges = [n for n in names if n.startswith('lib/') and n.endswith('/libhev-socks5-tunnel.so')]
               assert bridges, f'{path}: Mozilla TUN bridge is missing'
               for n in bridges:

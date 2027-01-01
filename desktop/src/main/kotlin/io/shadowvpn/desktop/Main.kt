@@ -161,6 +161,8 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
     var showSignIn by remember { mutableStateOf(false) }
     var showV2Ray by remember { mutableStateOf(false) }
     var showWindscribe by remember { mutableStateOf(false) }
+    var showDns by remember { mutableStateOf(false) }
+    var showGoogle by remember { mutableStateOf(false) }
     var showLanternServers by remember { mutableStateOf(false) }
     var showUpdate by remember { mutableStateOf(false) }
     val ui = controller.ui
@@ -187,6 +189,18 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
         if (controller.wantsWindscribe) {
             showWindscribe = true
             controller.wantsWindscribe = false
+        }
+    }
+    LaunchedEffect(controller.wantsDnsConfigs) {
+        if (controller.wantsDnsConfigs) {
+            showDns = true
+            controller.wantsDnsConfigs = false
+        }
+    }
+    LaunchedEffect(controller.wantsGoogleSetup) {
+        if (controller.wantsGoogleSetup) {
+            showGoogle = true
+            controller.wantsGoogleSetup = false
         }
     }
     LaunchedEffect(controller.wantsMozillaSignIn) {
@@ -228,6 +242,8 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                                 ui.method == MethodId.MOZILLA && (ui.mozillaAccounts ?: 0) > 0 -> showServers = true
                                 ui.method == MethodId.V2RAY -> showV2Ray = true
                                 ui.method == MethodId.WINDSCRIBE -> showWindscribe = true
+                                ui.method == MethodId.DNS -> showDns = true
+                                ui.method == MethodId.GOOGLE -> showGoogle = true
                                 ui.method == MethodId.LANTERN -> showLanternServers = true
                                 else -> showMethods = true
                             }
@@ -278,6 +294,19 @@ private fun WindowScope.App(controller: VpnController, onMinimize: () -> Unit, o
                     v2rayCount = remember(showMethods) { io.shadowvpn.desktop.engine.V2RayCore.profiles().size },
                     onOpenWindscribe = { showMethods = false; showWindscribe = true },
                     windscribeUser = remember(showMethods, showWindscribe) { io.shadowvpn.desktop.engine.WindscribeCore.info()?.username.orEmpty() },
+                    onOpenDns = { showMethods = false; showDns = true },
+                    onOpenGoogle = { showMethods = false; showGoogle = true },
+                )
+                io.shadowvpn.desktop.ui.DnsSheet(
+                    visible = showDns,
+                    fa = fa,
+                    onPick = { controller.setDnsProfile(it) },
+                    onDismiss = { showDns = false },
+                )
+                io.shadowvpn.desktop.ui.GoogleSheet(
+                    visible = showGoogle,
+                    fa = fa,
+                    onDismiss = { showGoogle = false },
                 )
                 V2RaySheet(
                     visible = showV2Ray,

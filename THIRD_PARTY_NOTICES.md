@@ -76,3 +76,42 @@ retain attribution notices for both **Aimobix** (`NOTICE`) and upstream componen
   sing-box core. No code from other Windscribe clients is included.
 - Shadow VPN is not made, affiliated with or endorsed by Windscribe Limited. "Windscribe" is
   their trademark; use of their service follows Windscribe's own terms.
+
+## dnstt (DNS method)
+
+- Android: `dnstt-client` built by CI from the pinned commit (static linux/arm64 and linux/arm),
+  shipped as `lib/<abi>/libdnstt.so` (an executable run as a separate process). Windows:
+  `dnstt-client.exe` built by CI, shipped next to the app.
+- Source: https://www.bamsoftware.com/git/dnstt.git (commit 0c5c52a57d899c05428c116898941761a2ed83c2, v1.20260501.0)
+- Author: David Fifield
+- License: public domain (CC0 1.0 Universal), see the COPYING file in the source.
+
+## slipstream-rust (DNS method)
+
+- Android: `slipstream-client` built by CI from tag v0.1.1 (cargo-ndk, vendored OpenSSL,
+  picoquic), shipped as `lib/<abi>/libslipstream.so`. Windows: `slipstream-client.exe` from the
+  official `slipstream-windows-x86_64.zip` of release v0.1.1, pinned by SHA-256, with
+  Microsoft's redistributable `vcruntime140.dll` beside it.
+- Source: https://github.com/Mygod/slipstream-rust (tag v0.1.1, commit c7b265c11dd13d6dfd601bc81d54d61ee9bdde23);
+  based on https://github.com/EndPositive/slipstream
+- Copyright the slipstream and slipstream-rust authors
+- License: Apache License 2.0. It statically includes picoquic / picotls (MIT) and OpenSSL (Apache-2.0).
+
+## Iranian public resolver list (DNS method)
+
+- File: `engine/dnstunnel/resolvers-ir.json`, from https://github.com/dnstt-xyz/dnstt_xyz_app
+  (`assets/dns/ir.json`), dedicated to the public domain under CC0 1.0 Universal.
+
+## DNS-tunnel config formats
+
+- `slipnet://` and `dnst://` links are read by Shadow VPN's own parser, written from the public
+  format descriptions (the net2share dnst:// URL specification, MIT). No code from the SlipNet app
+  is included. Configs are the user's own or from lists the user adds.
+
+## Google method (Apps Script relay)
+
+- Shadow VPN's own code (Apache-2.0): the local relay proxy, its per-device certificate authority
+  and the Apps Script the user deploys in their own Google account. The approach (an Apps Script
+  web app fetching pages with UrlFetchApp, reached through Google's front end) follows the idea of
+  MasterHttpRelayVPN (github.com/masterking32/MasterHttpRelayVPN, MIT); none of its code is included.
+- Shadow VPN is not affiliated with Google. Use of Apps Script follows Google's own terms and quotas.

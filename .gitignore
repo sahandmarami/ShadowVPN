@@ -33,3 +33,4 @@ __pycache__/
 # Pinned OpenVPN3 deps for the OpenVPN methods (fetched by scripts/fetch-openvpn-deps.sh)
 third_party/
 .cache/
+app/dnstunnel-bin/

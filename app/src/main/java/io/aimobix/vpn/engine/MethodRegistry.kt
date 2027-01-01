@@ -20,6 +20,10 @@ object MethodRegistry {
         io.aimobix.vpn.engine.v2ray.V2RayEngine(),
         // Windscribe: the person's own Windscribe account on its HTTPS proxies (port 443), via sing-box.
         io.aimobix.vpn.engine.windscribe.WindscribeEngine(),
+        // DNS: DNS tunnels (dnstt / Slipstream) for international-internet cuts, whole device.
+        io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine(),
+        // Google: the person's own Apps Script relay, inside Shadow VPN's own browser (no VPN).
+        io.aimobix.vpn.engine.google.GoogleEngine(),
         // DnsScannerEngine temporarily removed from the roster (user request, 2026-12-15):
         // its classes stay in the tree, only the method entry is unregistered.
         // Future methods plug in here seamlessly without modifying UI screens.
