@@ -121,6 +121,7 @@ class AimobixVpnService : VpnService() {
             ACTION_WARM_UP -> {
                 serviceScope.launch {
                     val selected = preferencesStore.reloadFromDisk().selectedMethodId
+                    if (io.aimobix.vpn.engine.core.GoRuntimeGuard.conflicts(selected)) return@launch
                     runCatching { MethodRegistry.engineFor(selected).warmUp(this@AimobixVpnService) }
                         .onFailure { t ->
                             val msg = describeThrowable(t)
@@ -159,6 +160,10 @@ class AimobixVpnService : VpnService() {
                 val fetchRemote = intent.getBooleanExtra(EXTRA_FETCH_REMOTE, false)
                 val protocolFilter = intent.getStringExtra(EXTRA_PROTOCOL_FILTER).orEmpty()
                     .ifBlank { ProtonProtocol.WIREGUARD.key }
+                if (io.aimobix.vpn.engine.core.GoRuntimeGuard.conflicts(methodId)) {
+                    AppLog.warn(LogCategory.SERVER, "refresh skipped: $methodId needs a restart (other Go core loaded)")
+                    return START_NOT_STICKY
+                }
                 serviceScope.launch {
                     runCatching { MethodRegistry.engineFor(methodId).refreshServerConfigs(fetchRemote, protocolFilter) }
                         .onFailure { t ->
@@ -172,6 +177,7 @@ class AimobixVpnService : VpnService() {
                 val methodId = intent.getStringExtra(EXTRA_METHOD_ID) ?: activeMethodId
                 val protocolFilter = intent.getStringExtra(EXTRA_PROTOCOL_FILTER).orEmpty()
                     .ifBlank { ProtonProtocol.WIREGUARD.key }
+                if (io.aimobix.vpn.engine.core.GoRuntimeGuard.conflicts(methodId)) return START_NOT_STICKY
                 activeTestJob?.cancel()
                 activeTestJob = serviceScope.launch {
                     runCatching { MethodRegistry.engineFor(methodId).testServerConfigs(protocolFilter) }
@@ -185,7 +191,7 @@ class AimobixVpnService : VpnService() {
             ACTION_TEST_SINGLE_SERVER -> {
                 val methodId = intent.getStringExtra(EXTRA_METHOD_ID) ?: activeMethodId
                 val tag = intent.getStringExtra(EXTRA_SERVER_TAG).orEmpty()
-                if (tag.isNotBlank()) {
+                if (tag.isNotBlank() && !io.aimobix.vpn.engine.core.GoRuntimeGuard.conflicts(methodId)) {
                     serviceScope.launch {
                         runCatching { MethodRegistry.engineFor(methodId).testSingleServerConfig(tag) }
                             .onFailure { t -> AppLog.warn(LogCategory.SERVER, "testSingleServerConfig failed: ${describeThrowable(t)}") }
@@ -238,6 +244,13 @@ class AimobixVpnService : VpnService() {
                 userDisconnected = false
                 val requestGeneration = ++startRequestGeneration
                 val methodId = intent?.getStringExtra(EXTRA_METHOD_ID) ?: LanternEngine.ID
+                if (io.aimobix.vpn.engine.core.GoRuntimeGuard.conflicts(methodId)) {
+                    // Loading a second Go core here would kill the process: ask for a restart.
+                    AppLog.warn(LogCategory.VPN, "start refused: $methodId needs a fresh process")
+                    VpnStateBus.setError("Close and reopen Shadow VPN once to use this method (its core cannot run next to the previous one) — برنامه را یک بار ببندید و دوباره باز کنید")
+                    if (ownedMethodId == null) stopSelf()
+                    return START_NOT_STICKY
+                }
                 if (!MethodRegistry.engineFor(methodId).capabilities.isVpnTunnel) {
                     if (promoteForeground(connectingNotificationText(methodId))) {
                         stopForegroundCompat()

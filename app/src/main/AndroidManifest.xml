@@ -50,6 +50,15 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- Restarts the app in a clean process (switching between the Lantern and Mozilla Go runtimes). -->
+        <activity
+            android:name=".engine.core.PhoenixActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:process=":phoenix"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Dynamic themed launcher icons via activity-alias (default: Amber Gold). -->
         <activity-alias
             android:name=".LauncherAmber"

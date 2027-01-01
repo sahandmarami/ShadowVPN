@@ -175,6 +175,13 @@ class PreferencesStore(context: Context) {
         AppLog.info(LogCategory.VPN, "Mozilla settings saved")
     }
 
+    /** Same as [setSelectedMethod] but written to disk now (the app is about to restart). */
+    fun setSelectedMethodNow(methodId: String) {
+        prefs.edit().putString(KEY_METHOD_ID, methodId).commit()
+        _settings.value = readSettings()
+        AppLog.info(LogCategory.APP, "Selected method -> $methodId (saved before restart)")
+    }
+
     fun setSelectedMethod(methodId: String) {
         prefs.edit().putString(KEY_METHOD_ID, methodId).apply()
         _settings.value = readSettings()

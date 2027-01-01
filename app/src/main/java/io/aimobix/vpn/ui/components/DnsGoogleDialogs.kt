@@ -101,7 +101,7 @@ private fun MethodIcon(res: Int, size: Int = 34) {
 }
 
 @Composable
-private fun DialogCard(content: @Composable () -> Unit) {
+private fun DialogCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()

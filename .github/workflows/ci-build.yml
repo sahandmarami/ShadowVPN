@@ -673,7 +673,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: app/dnstunnel-bin
-          key: dnstunnel-bin-v1-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
+          key: dnstunnel-bin-v2-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
 
       - name: Set up Go (dnstt)
         if: steps.dnstunnel-cache.outputs.cache-hit != 'true'
@@ -718,15 +718,31 @@ jobs:
             local ABI="$1" TRIPLE="$2"
             export ANDROID_ABI="${ABI}"
             export PICOQUIC_BUILD_DIR="/tmp/picoquic-${ABI}"
-            export PICOQUIC_BUILD_DIR_OVERRIDE="/tmp/picoquic-${ABI}"
-            cargo ndk -t "${ABI}" -P 24 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build > "/tmp/slip-${ABI}.log" 2>&1 || {
-              echo "::warning title=slipstream ${ABI}::$(tail -n 25 /tmp/slip-${ABI}.log | tr '\n' ' ' | cut -c1-900)"
-              return 1
-            }
+            unset OPENSSL_CRYPTO_LIBRARY OPENSSL_SSL_LIBRARY OPENSSL_INCLUDE_DIR OPENSSL_USE_STATIC_LIBS
+            local CMD=(cargo ndk -t "${ABI}" -P 24 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build)
+            if ! "${CMD[@]}" > "/tmp/slip-${ABI}.log" 2>&1; then
+              # Pass 2: the NDK CMake toolchain only searches its sysroot, so picoquic/picotls do
+              # not find the vendored OpenSSL on their own. It is built by now: point at it.
+              local INST
+              INST=$(dirname "$(find "target/${TRIPLE}/release/build" -path '*openssl-sys-*/out/openssl-build/install/lib/libcrypto.a' | head -n1)")
+              INST=$(dirname "${INST}")
+              if [[ ! -f "${INST}/lib/libcrypto.a" ]]; then
+                echo "::warning title=slipstream ${ABI}::no vendored OpenSSL: $(tail -n 25 /tmp/slip-${ABI}.log | tr '\n' ' ' | cut -c1-900)"
+                return 1
+              fi
+              export OPENSSL_CRYPTO_LIBRARY="${INST}/lib/libcrypto.a"
+              export OPENSSL_SSL_LIBRARY="${INST}/lib/libssl.a"
+              export OPENSSL_INCLUDE_DIR="${INST}/include"
+              export OPENSSL_USE_STATIC_LIBS=TRUE
+              rm -rf "${PICOQUIC_BUILD_DIR}"
+              "${CMD[@]}" > "/tmp/slip2-${ABI}.log" 2>&1 || {
+                echo "::warning title=slipstream ${ABI}::$(grep -E 'error|Error' /tmp/slip2-${ABI}.log | tail -n 12 | tr '\n' ' ' | cut -c1-1200)"
+                return 1
+              }
+            fi
             cp "target/${TRIPLE}/release/slipstream-client" "${GITHUB_WORKSPACE}/app/dnstunnel-bin/${ABI}/libslipstream.so"
           }
           build_one arm64-v8a aarch64-linux-android
-          rm -rf /tmp/picoquic-arm64-v8a .picoquic-build
           build_one armeabi-v7a armv7-linux-androideabi
           file "${GITHUB_WORKSPACE}"/app/dnstunnel-bin/*/libslipstream.so || true
           ls -l "${GITHUB_WORKSPACE}"/app/dnstunnel-bin/*/
@@ -736,7 +752,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: app/dnstunnel-bin
-          key: dnstunnel-bin-v1-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
+          key: dnstunnel-bin-v2-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4

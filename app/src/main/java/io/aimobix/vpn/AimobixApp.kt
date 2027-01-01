@@ -51,6 +51,8 @@ class AimobixApp : Application() {
         if (inProtonProcess) {
             return
         }
+        // The restart helper process only reopens the app; nothing else runs there.
+        if (processName.endsWith(":phoenix")) return
 
         val dataRoot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) dataDir else filesDir
         ConnectTrace.attachStorage(filesDir, dataRoot)
@@ -66,6 +68,7 @@ class AimobixApp : Application() {
                     AppLog.warn(LogCategory.APP,
                         "Previous process exit: reason=${previous.reason}, status=${previous.status}, " +
                             "time=${previous.timestamp}, importance=${previous.importance}")
+                    recordExitReport(previous)
                 }
             }
         }
@@ -95,6 +98,48 @@ class AimobixApp : Application() {
         }
         if (current.blockAds) {
             AdBlockUpdateWorker.schedule(this)
+        }
+    }
+
+    /**
+     * A crash Java's handler cannot see (native crash in a Go core, ANR) still leaves Android's
+     * exit record: keep a short readable report in last_crash.txt, which Settings shows and the
+     * log export includes. Native traces are reduced to their readable strings (function and
+     * library names), never raw memory.
+     */
+    private fun recordExitReport(info: android.app.ApplicationExitInfo) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val reason = when (info.reason) {
+            android.app.ApplicationExitInfo.REASON_CRASH -> "crash (Java)"
+            android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "crash (native)"
+            android.app.ApplicationExitInfo.REASON_ANR -> "not responding (ANR)"
+            else -> return
+        }
+        val prefs = getSharedPreferences("crash_reports", MODE_PRIVATE)
+        if (prefs.getLong("last_exit_ts", 0L) >= info.timestamp) return
+        prefs.edit().putLong("last_exit_ts", info.timestamp).apply()
+        runCatching {
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(info.timestamp))
+            val trace = runCatching {
+                info.traceInputStream?.use { input ->
+                    val bytes = input.readBytes().take(256 * 1024).toByteArray()
+                    if (info.reason == android.app.ApplicationExitInfo.REASON_ANR) String(bytes, Charsets.UTF_8).take(3000)
+                    else Regex("[\\x20-\\x7E]{6,}").findAll(String(bytes, Charsets.ISO_8859_1))
+                        .map { it.value }
+                        .filter { s -> s.contains(".so") || s.contains("runtime") || s.contains("signal") || s.contains("Abort") || s.contains("fatal") || s.contains("io.aimobix") || s.contains("go.") || s.contains("mz.") }
+                        .distinct().take(60).joinToString("\n")
+                }
+            }.getOrNull().orEmpty()
+            val goLibs = io.aimobix.vpn.engine.core.GoRuntimeGuard.loadedLibs()
+            val body = "[$stamp] Previous run ended: $reason, status=${info.status}\n" +
+                "description=${info.description.orEmpty()}\n" +
+                (if (trace.isNotBlank()) SecureVault.redactSensitive(trace.take(3500)) else "(no trace)") +
+                "\n(now loaded: $goLibs)"
+            val f = crashLogFile(this)
+            val old = if (f.exists()) f.readText().takeLast(3000) else ""
+            f.writeText((body + if (old.isNotBlank()) "\n\n---\n$old" else "").take(8000))
+            SecureVault.restrictFilePermissions(f)
+            AppLog.error(LogCategory.APP, "Previous run ended: $reason ${info.description.orEmpty()}")
         }
     }
 

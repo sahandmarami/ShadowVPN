@@ -160,6 +160,8 @@ fun AimobixRoot(
     var v2rayAddOpen by remember { mutableStateOf(false) }
     var v2rayDeleteTag by remember { mutableStateOf<String?>(null) }
     var dnsAddOpen by remember { mutableStateOf(false) }
+    // Lantern <-> Mozilla: two Go runtimes cannot share one process; the app restarts instead.
+    var restartForMethod by remember { mutableStateOf<String?>(null) }
     var googleSetupOpen by remember { mutableStateOf(false) }
     var googleBrowserOpen by remember { mutableStateOf(false) }
     val googleConfigured by io.aimobix.vpn.engine.google.GoogleRelayHolder.configured.collectAsState()
@@ -1023,6 +1025,44 @@ fun AimobixRoot(
                 },
                 onDismiss = { windscribeOpen = false },
             )
+            restartForMethod?.let { target ->
+                val fa = settings.language == io.aimobix.vpn.model.AppLanguage.FA
+                val name = MethodRegistry.descriptorFor(target).localizedName(settings.language)
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { restartForMethod = null },
+                    title = { androidx.compose.material3.Text(if (fa) "رفتن به $name" else "Switch to $name") },
+                    text = {
+                        androidx.compose.material3.Text(
+                            if (fa) "هستهٔ $name با هستهٔ روش فعلی در یک اجرا کنار هم کار نمی‌کند، برای همین برنامه یک بار خودش بسته و دوباره باز می‌شود" +
+                                (if (isConnected) " (اتصال فعلی قطع می‌شود)." else ".")
+                            else "$name's core cannot run next to the current method's core in one run, so the app closes and reopens itself once" +
+                                (if (isConnected) " (the current connection stops)." else "."),
+                        )
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            restartForMethod = null
+                            scope.launch {
+                                if (vpnState.phase != ConnectionPhase.DISCONNECTED && vpnState.phase != ConnectionPhase.ERROR) {
+                                    onRequestDisconnect()
+                                    kotlinx.coroutines.withTimeoutOrNull(6_000) {
+                                        while (VpnStateBus.state.value.phase != ConnectionPhase.DISCONNECTED &&
+                                            VpnStateBus.state.value.phase != ConnectionPhase.ERROR) delay(150)
+                                    }
+                                }
+                                preferencesStore.setSelectedMethodNow(target)
+                                delay(150)
+                                io.aimobix.vpn.engine.core.GoRuntimeGuard.restartApp(context)
+                            }
+                        }) { androidx.compose.material3.Text(if (fa) "باشه، دوباره باز کن" else "OK, reopen") }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { restartForMethod = null }) {
+                            androidx.compose.material3.Text(if (fa) "انصراف" else "Cancel")
+                        }
+                    },
+                )
+            }
             io.aimobix.vpn.ui.components.DnsAddDialog(
                 visible = dnsAddOpen,
                 language = settings.language,
@@ -1223,8 +1263,12 @@ fun AimobixRoot(
                 language = settings.language,
                 copy = copy,
                 onSelectMethod = { id ->
-                    preferencesStore.setSelectedMethod(id)
                     methodsOpen = false
+                    if (id != settings.selectedMethodId && io.aimobix.vpn.engine.core.GoRuntimeGuard.conflicts(id)) {
+                        restartForMethod = id
+                        return@MethodsRibbon
+                    }
+                    preferencesStore.setSelectedMethod(id)
                     // Windscribe needs the person's own account: offer sign-in / sign-up right away.
                     if (id == io.aimobix.vpn.engine.windscribe.WindscribeEngine.ID && windscribeInfo == null &&
                         !io.aimobix.vpn.engine.windscribe.WindscribeAccount.isSignedIn(context)
