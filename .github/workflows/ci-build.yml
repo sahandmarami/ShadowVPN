@@ -724,10 +724,12 @@ jobs:
               # Pass 2: the NDK CMake toolchain only searches its sysroot, so picoquic/picotls do
               # not find the vendored OpenSSL on their own. It is built by now: point at it.
               local INST
-              INST=$(dirname "$(find "target/${TRIPLE}/release/build" -path '*openssl-sys-*/out/openssl-build/install/lib/libcrypto.a' | head -n1)")
-              INST=$(dirname "${INST}")
+              local CRYPTO
+              CRYPTO=$(find target "${HOME}/.cargo" /tmp -name libcrypto.a 2>/dev/null | grep -E "${TRIPLE}|android" | head -n1 || true)
+              INST=$(dirname "$(dirname "${CRYPTO:-/nonexistent/lib/x}")")
+              echo "vendored OpenSSL for ${ABI}: ${CRYPTO:-none}"
               if [[ ! -f "${INST}/lib/libcrypto.a" ]]; then
-                echo "::warning title=slipstream ${ABI}::no vendored OpenSSL: $(tail -n 25 /tmp/slip-${ABI}.log | tr '\n' ' ' | cut -c1-900)"
+                echo "::warning title=slipstream ${ABI}::no vendored OpenSSL: $(grep -E 'Compiling|error' /tmp/slip-${ABI}.log | head -n 40 | tr '\n' ' ' | cut -c1-1500)"
                 return 1
               fi
               export OPENSSL_CRYPTO_LIBRARY="${INST}/lib/libcrypto.a"
@@ -863,7 +865,7 @@ jobs:
             if [[ -n "${AIMOBIX_KEYSTORE_PATH:-}" && -f "${AIMOBIX_KEYSTORE_PATH}" ]]; then
               "${BUILD_TOOLS}/apksigner" sign --ks "${AIMOBIX_KEYSTORE_PATH}" --ks-key-alias "${AIMOBIX_KEY_ALIAS}" \
                 --ks-pass env:AIMOBIX_KEYSTORE_PASSWORD --key-pass env:AIMOBIX_KEY_PASSWORD \
-                --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled true \
+                --min-sdk-version 21 --v1-signing-enabled true --v2-signing-enabled true \
                 --v3-signing-enabled true --v4-signing-enabled false \
                 --out "${OUT}" "${OUT}.aligned"
               rm -f "${OUT}.aligned" "${OUT}.idsig"
@@ -891,7 +893,13 @@ jobs:
               exit 1
             fi
             "${BUILD_TOOLS}/zipalign" -c -P 16 4 "${OUT}"
-            SIGINFO=$("${BUILD_TOOLS}/apksigner" verify --verbose --min-sdk-version 24 --max-sdk-version 36 --print-certs "${OUT}")
+            # --min-sdk-version 21 makes apksigner require and check the v1 (JAR) signature too:
+            # Honor / Huawei installers read the certificate from META-INF.
+            SIGINFO=$("${BUILD_TOOLS}/apksigner" verify --verbose --min-sdk-version 21 --max-sdk-version 36 --print-certs "${OUT}")
+            if ! unzip -l "${OUT}" | grep -qE 'META-INF/[^/]+\.(RSA|EC|DSA)$'; then
+              echo "::error title=APK Signature::${NAME} has no v1 (JAR) certificate in META-INF"
+              exit 1
+            fi
             for scheme in "v1 scheme (JAR signing): true" "v2 scheme (APK Signature Scheme v2): true" "v3 scheme (APK Signature Scheme v3): true"; do
               if ! echo "${SIGINFO}" | grep -q "${scheme}"; then
                 echo "::error title=APK Signature::${NAME} not verified with ${scheme%%:*}"
