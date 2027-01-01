@@ -64,6 +64,22 @@ retain attribution notices for both **Aimobix** (`NOTICE`) and upstream componen
 - License: GNU General Public License v3.0 or later. The complete corresponding source is the
   upstream tag above; Shadow VPN's own source is public in this repository.
 
+## Xray-core (Serverless method)
+
+- Android: the official release binaries `Xray-android-arm64-v8a.zip` / `Xray-linux-arm32-v7a.zip`
+  (v26.12.31), the `xray` executable shipped unmodified as `lib/<abi>/libxray.so` (run as a separate
+  process). Windows: `xray.exe` from `Xray-windows-64.zip`, shipped next to the app. All pinned by SHA-256.
+- Source: https://github.com/XTLS/Xray-core (tag v26.12.31)
+- Copyright Project X / XTLS and contributors
+- License: Mozilla Public License 2.0. The Serverless configuration (fragment + DNS-over-HTTPS,
+  `ServerlessConfig.kt`) is Shadow VPN's own (Apache-2.0); no third-party config files are included.
+
+## Public DNS-tunnel config lists (DNS method)
+
+- The DNS method fetches free public SlipNet config lists at run time from
+  https://github.com/Surfboardv2ray/test-slip (MIT) and https://github.com/RaminTabriz/V2rayCollector.
+  Nothing from them is copied into this repository or the app; the lists belong to their publishers.
+
 ## Country flags (Windows)
 
 - Files: `desktop/src/main/resources/flags/*.png`, from https://flagcdn.com (flag images are in the public domain).

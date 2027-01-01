@@ -24,6 +24,8 @@ object MethodRegistry {
         io.aimobix.vpn.engine.dnstunnel.DnsTunnelEngine(),
         // Google: the person's own Apps Script relay, inside Shadow VPN's own browser (no VPN).
         io.aimobix.vpn.engine.google.GoogleEngine(),
+        // Serverless: no server; direct connections with a fragmented TLS ClientHello (Xray), whole device.
+        io.aimobix.vpn.engine.serverless.ServerlessEngine(),
         // DnsScannerEngine temporarily removed from the roster (user request, 2026-12-15):
         // its classes stay in the tree, only the method entry is unregistered.
         // Future methods plug in here seamlessly without modifying UI screens.

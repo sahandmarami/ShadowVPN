@@ -85,6 +85,62 @@ val fetchSingBox by tasks.registering {
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchSingBox) }
 
+// ---------------------------------------------------------------------------------------
+// Serverless method core: the official Xray-core release binary (MPL-2.0, source at
+// https://github.com/XTLS/Xray-core), pinned by version + SHA-256 of the release zip and
+// shipped as lib/<abi>/libxray.so (an executable, like libsingbox.so).
+val xrayVersion = "26.12.31"
+val xrayAssets = mapOf(
+    "arm64-v8a" to ("android-arm64-v8a" to "cbe31e398a48ea0640705323e47df2a13c56d39f9f1c7447730718bca3675daa"),
+    "armeabi-v7a" to ("linux-arm32-v7a" to "b912e3b77a1bced1ed2f5657cd6061eb6982d92ad2ec45cb35abc05b04d42fc5"),
+)
+val xrayJniDir = layout.buildDirectory.dir("xray/jniLibs").get().asFile
+
+val fetchXray by tasks.registering {
+    description = "Downloads and verifies the Xray-core binaries for the Serverless method"
+    outputs.dir(xrayJniDir)
+    doLast {
+        xrayAssets.forEach { (abi, asset) ->
+            val (suffix, sha) = asset
+            val out = File(xrayJniDir, "$abi/libxray.so")
+            if (out.exists() && out.length() > 1_000_000) return@forEach
+            val cache = layout.buildDirectory.dir("xray/dl").get().asFile.apply { mkdirs() }
+            val archive = File(cache, "Xray-$xrayVersion-$suffix.zip")
+            if (!archive.exists()) {
+                val url = "https://github.com/XTLS/Xray-core/releases/download/v$xrayVersion/Xray-$suffix.zip"
+                logger.lifecycle("Downloading $url")
+                URI(url).toURL().openStream().use { input -> archive.outputStream().use { input.copyTo(it) } }
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            archive.inputStream().use { input ->
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actual != sha) {
+                archive.delete()
+                throw GradleException("Xray $suffix checksum mismatch: $actual")
+            }
+            out.parentFile.mkdirs()
+            copy {
+                from(zipTree(archive)) {
+                    include("xray")
+                    eachFile { path = "libxray.so" }
+                    includeEmptyDirs = false
+                }
+                into(out.parentFile)
+            }
+            check(out.exists()) { "Xray binary missing after extracting $archive" }
+            out.setExecutable(true, false)
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchXray) }
+
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
@@ -111,7 +167,7 @@ val aimobixVersionCode = (System.getenv("AIMOBIX_VERSION_CODE")?.toIntOrNull() ?
 // anything shipped before (1.0.1 and older used 40 + CI run number, i.e. < 100):
 //   1.0.2 -> 10002000 + run (0..999). Same code for every ABI build, so the arm64, v7a and
 //   universal APKs of one release can replace each other in either direction.
-val shadowVersionName = "1.0.2"
+val shadowVersionName = "1.0.3"
 val shadowVersionCode = shadowVersionName.split('.').map { it.toInt() }.let { (ma, mi, pa) ->
     (ma * 10000 + mi * 100 + pa) * 1000 + (aimobixVersionCode % 1000)
 }
@@ -181,6 +237,8 @@ android {
             // DNS method: dnstt-client (libdnstt.so) and slipstream-client (libslipstream.so)
             // executables per ABI, built by CI into app/dnstunnel-bin/<abi>/ (not in git).
             jniLibs.srcDir(file("dnstunnel-bin"))
+            // Serverless method: official Xray-core release binaries, fetched by fetchXray.
+            jniLibs.srcDir(xrayJniDir)
             java.srcDir(if (hasLanternAar) "src/lanternFull/java" else "src/lanternPreview/java")
         java.srcDir(if (hasMozillaCoreAar) "src/mozillaCore/java" else "src/mozillaPreview/java")
         }
@@ -244,6 +302,7 @@ android {
             keepDebugSymbols += "**/libsingbox.so"
             keepDebugSymbols += "**/libdnstt.so"
             keepDebugSymbols += "**/libslipstream.so"
+            keepDebugSymbols += "**/libxray.so"
             excludes += listOf("**/x86/**", "**/x86_64/**", "**/mips/**", "**/mips64/**")
         }
         resources {

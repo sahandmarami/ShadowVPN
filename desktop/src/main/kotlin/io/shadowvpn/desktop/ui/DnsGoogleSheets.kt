@@ -40,6 +40,7 @@ import io.shadowvpn.desktop.engine.DnsTunnelCore
 import io.shadowvpn.desktop.engine.DnsTunnelProfile
 import io.shadowvpn.desktop.engine.GoogleCore
 import io.shadowvpn.desktop.engine.GoogleRelay
+import io.shadowvpn.desktop.engine.RelayLink
 import io.shadowvpn.desktop.openUrl
 import io.shadowvpn.desktop.theme.ShadowStyle
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +104,17 @@ fun DnsSheet(
         pings.clear()
         pings.putAll(DnsTunnelCore.delays)
     }
-    LaunchedEffect(visible) { if (visible) reload() }
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        reload()
+        // Free public config lists: fetched on their own when there are none yet or they are old.
+        if (!testing && DnsTunnelCore.listsStale()) {
+            testing = true
+            runCatching { DnsTunnelCore.refreshLists() }
+            reload()
+            testing = false
+        }
+    }
 
     fun add(text: String) {
         if (text.isBlank() || busy) return
@@ -180,7 +191,10 @@ fun DnsSheet(
         }
         Spacer(Modifier.height(6.dp))
         if (list.isEmpty()) {
-            Text(if (fa) "هنوز کانفیگ DNS ندارید." else "No DNS configs yet.", color = ShadowStyle.TextMuted, fontSize = 12.sp)
+            Text(
+                if (testing) (if (fa) "در حال گرفتن فهرست کانفیگ‌های رایگان…" else "Fetching the free config lists…")
+                else if (fa) "هنوز کانفیگ DNS ندارید. اینترنت که باز بود «به‌روزرسانی و تست» را بزنید، یا کانفیگ بچسبانید." else "No DNS configs yet. Press Update & test while the internet is open, or paste configs.",
+                color = ShadowStyle.TextMuted, fontSize = 12.sp)
         }
         val ordered = list.sortedWith(compareBy<DnsTunnelProfile>({
             val p = pings[it.id]
@@ -253,11 +267,17 @@ fun GoogleSheet(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var messageError by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf<List<RelayLink>>(emptyList()) }
+    val results = remember { mutableStateMapOf<String, String>() }
+    var tick by remember { mutableStateOf(0) }
 
     LaunchedEffect(visible) {
+        while (visible) { kotlinx.coroutines.delay(3000); tick++ }
+    }
+    LaunchedEffect(visible) {
         if (visible) {
-            val id = GoogleCore.relay.deploymentId
-            url = if (id.isBlank()) "" else "https://script.google.com/macros/s/$id/exec"
+            url = GoogleCore.relay.links.joinToString("\n") { it.url() }
+            saved = GoogleCore.relay.links
             frontIp = GoogleCore.relay.frontIp
             caOk = withContext(Dispatchers.IO) { runCatching { GoogleCore.caInstalled() }.getOrDefault(false) }
         }
@@ -267,21 +287,21 @@ fun GoogleSheet(
         val a1 = ShadowStyle.accent1
         val a2 = ShadowStyle.accent2
         val steps = if (fa) listOf(
-            "فقط یک بار، با حساب گوگل رایگان خودتان:",
+            "با حساب گوگل رایگان خودتان. برای سهمیهٔ بیشتر همین کار را با چند حساب گوگل بکنید و همهٔ لینک‌ها را زیر هم بچسبانید؛ وقتی سهمیهٔ یکی تمام شود، برنامه سراغ بعدی می‌رود.",
             "۱. «کپی کد» را بزنید، بعد «باز کردن Apps Script» (script.google.com) و با حساب گوگل خودتان وارد شوید.",
             "۲. همهٔ کد پیش‌فرض را پاک کنید، کد را بچسبانید و ذخیره کنید (Ctrl+S).",
             "۳. Deploy ← New deployment ← چرخ‌دنده ← Web app. Execute as: Me و Who has access: Anyone ← Deploy.",
             "۴. Authorize access ← حساب خودتان ← Advanced ← Go to … (unsafe) ← Allow.",
-            "۵. لینک Web app (…/exec) را پایین بچسبانید و «ذخیره و تست» را بزنید.",
+            "۵. لینک Web app (…/exec) را پایین بچسبانید (هر خط یکی؛ لینکی که ‎#k=…‎ دارد کلید خودش را دارد) و «ذخیره و تست» را بزنید.",
             "۶. «نصب گواهی» را بزنید و در پنجرهٔ ویندوز «Yes» را بزنید (فقط برای حساب ویندوز شما).",
             "بعد «اتصال» را بزنید. فقط صفحه‌های وب در مرورگرهایی که پراکسی ویندوز را می‌پذیرند (Chrome، Edge) از گوگل رد می‌شوند؛ Firefox گواهی ویندوز را نمی‌خواند.",
         ) else listOf(
-            "Once, with your own free Google account:",
+            "With your own free Google account. For more quota, do the same with several Google accounts and paste all links, one per line; when one runs out, the app moves to the next.",
             "1. Copy code, then Open Apps Script (script.google.com) and sign in with your Google account.",
             "2. Delete the default code, paste the code and save (Ctrl+S).",
             "3. Deploy → New deployment → gear → Web app. Execute as: Me, Who has access: Anyone → Deploy.",
             "4. Authorize access → your account → Advanced → Go to … (unsafe) → Allow.",
-            "5. Paste the Web app URL (…/exec) below and press Save & test.",
+            "5. Paste the Web app URL(s) (…/exec, one per line; a link ending in #k=… carries its own key) and press Save & test.",
             "6. Press Install certificate and answer Yes in the Windows dialog (your Windows account only).",
             "Then Connect. Only web pages in browsers that follow the Windows proxy (Chrome, Edge) go through Google; Firefox does not read the Windows certificate store.",
         )
@@ -298,32 +318,73 @@ fun GoogleSheet(
             }
         }
         Spacer(Modifier.height(8.dp))
-        LtrInput(url, "https://script.google.com/macros/s/…/exec", 44, 80) { url = it }
+        LtrInput(url, if (fa) "لینک‌های …/macros/s/…/exec (هر خط یکی)" else "…/macros/s/…/exec links (one per line)", 44, 120) { url = it }
         Spacer(Modifier.height(6.dp))
         LtrInput(frontIp, if (fa) "IP گوگل (اختیاری، خالی = خودکار)" else "Google IP (optional, empty = auto)", 36, 50) { frontIp = it }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionPill(if (fa) "از کلیپ‌بورد" else "Paste", ShadowStyle.TextMuted, Modifier.weight(1f), enabled = !busy) {
-                clipboard().takeIf { it.isNotBlank() }?.let { url = it.trim() }
+                clipboard().trim().takeIf { it.isNotBlank() }?.let { c -> url = if (url.isBlank()) c else url.trimEnd() + "\n" + c }
             }
             ActionPill(if (fa) "ذخیره و تست" else "Save & test", ShadowStyle.Online, Modifier.weight(1f), enabled = !busy && url.isNotBlank()) {
-                val id = GoogleRelay.parseDeploymentId(url)
-                if (id == null) {
+                val list = GoogleRelay.parseLinks(url)
+                if (list.isEmpty()) {
                     messageError = true
                     message = if (fa) "لینک Web app درست نیست (…/macros/s/…/exec)" else "Not a web app URL (…/macros/s/…/exec)"
                 } else {
-                    GoogleCore.setDeployment(id)
+                    GoogleCore.setLinks(list)
                     GoogleCore.setFrontIp(frontIp)
+                    saved = list
+                    url = list.joinToString("\n") { it.url() }
+                    results.clear()
                     busy = true
                     messageError = false
-                    message = if (fa) "در حال تست از طریق گوگل…" else "Testing through Google…"
+                    message = if (fa) "در حال تست ${list.size} لینک از طریق گوگل…" else "Testing ${list.size} link(s) through Google…"
                     scope.launch {
-                        val err = GoogleCore.test()
+                        var ok = 0
+                        for (link in list) {
+                            val err = GoogleCore.testLink(link)
+                            if (err == null) ok++
+                            results[link.id] = err ?: "✓"
+                        }
                         busy = false
-                        messageError = err != null
-                        message = if (err == null) (if (fa) "کار می‌کند ✓" else "Works ✓") else (if (fa) "خطا: " else "Error: ") + err
+                        messageError = ok == 0
+                        message = if (fa) "$ok از ${list.size} لینک کار می‌کند" else "$ok of ${list.size} link(s) work"
                     }
                 }
+            }
+        }
+        if (saved.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (fa) "سهمیهٔ باقی‌ماندهٔ امروز (تخمینی؛ گوگل عدد واقعی را نمی‌دهد)" else "Quota left today (estimate; Google does not report the real number)",
+                color = ShadowStyle.TextMuted, fontSize = 10.5.sp,
+            )
+            val active = if (tick >= 0) GoogleCore.relay.activeLinkId else ""
+            saved.forEachIndexed { i, link ->
+                val q = GoogleCore.relay.quotaOf(link.id)
+                val barColor = when {
+                    q.exhausted -> ShadowStyle.Error
+                    q.fraction < 0.2f -> androidx.compose.ui.graphics.Color(0xFFFFB020)
+                    else -> ShadowStyle.Online
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp)) {
+                    Text(
+                        "${i + 1}. ${link.label()}" + (if (link.key.isNotBlank()) " (key)" else "") +
+                            (if (link.id == active && saved.size > 1) (if (fa) " · فعال" else " · in use") else ""),
+                        color = ShadowStyle.TextPrimary, fontSize = 11.5.sp, modifier = Modifier.weight(1f),
+                    )
+                    results[link.id]?.let { r ->
+                        Text(r.take(48), color = if (r == "✓") ShadowStyle.Online else ShadowStyle.Error, fontSize = 10.5.sp)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(top = 3.dp).height(5.dp).clip(RoundedCornerShape(50)).background(ShadowStyle.TextMuted.copy(alpha = 0.18f))) {
+                    Box(Modifier.fillMaxWidth(q.fraction.coerceIn(0f, 1f)).height(5.dp).clip(RoundedCornerShape(50)).background(barColor))
+                }
+                Text(
+                    if (q.exhausted) (if (fa) "تمام شده — بعد از ۲۴ ساعت دوباره" else "Used up — back within 24 h") else "≈ %,d / %,d".format(q.remaining, q.limit),
+                    color = ShadowStyle.TextSecondary, fontSize = 10.5.sp,
+                )
             }
         }
         Spacer(Modifier.height(8.dp))

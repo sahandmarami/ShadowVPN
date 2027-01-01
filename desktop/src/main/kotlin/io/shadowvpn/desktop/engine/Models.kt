@@ -8,6 +8,7 @@ object MethodId {
     const val WINDSCRIBE = "windscribe"
     const val DNS = "dns"
     const val GOOGLE = "google"
+    const val SERVERLESS = "serverless"
 }
 
 data class MethodInfo(
@@ -60,6 +61,12 @@ val Methods = listOf(
         "رله با Apps Script حساب گوگل خودتان (فقط وب)",
         "Relay through your own Google Apps Script (web only)",
         "drawable/ic_method_google.png", true,
+    ),
+    MethodInfo(
+        MethodId.SERVERLESS, "بدون سرور", "Serverless",
+        "بدون سرور: تکه‌تکه کردن TLS و DNS امن (Xray)، برای فیلترینگ معمولی",
+        "No server: fragmented TLS + secure DNS (Xray), for normal filtering",
+        "drawable/ic_method_serverless.png", true,
     ),
     MethodInfo(
         MethodId.PROTON, "پروتون", "Proton",

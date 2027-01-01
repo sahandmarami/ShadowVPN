@@ -51,8 +51,19 @@ class GoogleRelay(
     private val dir: File,
     private val log: (String) -> Unit = {},
 ) {
-    @Volatile var deploymentId: String = ""
+    /**
+     * The person's relay links, one per Google account. Each may carry its own key
+     * (…/exec#k=<32 hex>); a link without one uses [authKey], this device's own key.
+     */
+    @Volatile var links: List<RelayLink> = emptyList()
+    /** First link's deployment id (kept for callers that handle one link). */
+    var deploymentId: String
+        get() = links.firstOrNull()?.id.orEmpty()
+        set(v) { links = if (v.isBlank()) emptyList() else listOf(RelayLink(v)) }
     @Volatile var authKey: String = ""
+    /** Index in [links] of the link in use; moves on when one hits its quota or fails. */
+    @Volatile private var cursor: Int = 0
+    val activeLinkId: String get() = links.getOrNull(cursor.coerceAtLeast(0) % links.size.coerceAtLeast(1))?.id.orEmpty()
     /** Optional fixed Google front-end IP ("" = resolve www.google.com, then built-in IPs). */
     @Volatile var frontIp: String = ""
 
@@ -152,7 +163,93 @@ class GoogleRelay(
     fun stop() {
         runCatching { server?.close() }
         server = null
+        saveQuota(force = true)
     }
+
+    // ------------------------------------------------------------------ per-link quota (estimate)
+
+    /**
+     * What this app has used of one link's daily UrlFetch quota. Google gives no way to read the
+     * real remaining quota, so this counts the app's own relay requests in a 24 h window that
+     * starts at the window's first request, against [DAILY_LIMIT] (consumer accounts). A link
+     * that answers with a quota error is marked used up until its window ends.
+     */
+    class QuotaView(val used: Int, val limit: Int, val exhausted: Boolean, val resetsAt: Long) {
+        val remaining: Int get() = if (exhausted) 0 else (limit - used).coerceAtLeast(0)
+        val fraction: Float get() = remaining.toFloat() / limit.coerceAtLeast(1)
+    }
+
+    private class QuotaState(var windowStart: Long, var used: Int, var exhaustedUntil: Long)
+
+    private val quotaFile: File get() = File(dir, "quota.json")
+    private val quota: ConcurrentHashMap<String, QuotaState> by lazy { loadQuota() }
+    @Volatile private var quotaSavedAt = 0L
+
+    private fun loadQuota(): ConcurrentHashMap<String, QuotaState> {
+        val map = ConcurrentHashMap<String, QuotaState>()
+        runCatching {
+            val o = JSONObject(quotaFile.readText())
+            for (k in o.keys()) {
+                val q = o.getJSONObject(k)
+                map[k] = QuotaState(q.optLong("start"), q.optInt("used"), q.optLong("exhausted"))
+            }
+        }
+        return map
+    }
+
+    @Synchronized
+    private fun saveQuota(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - quotaSavedAt < 5_000) return
+        quotaSavedAt = now
+        runCatching {
+            val o = JSONObject()
+            for ((k, q) in quota) o.put(k, JSONObject().put("start", q.windowStart).put("used", q.used).put("exhausted", q.exhaustedUntil))
+            dir.mkdirs()
+            quotaFile.writeText(o.toString())
+        }
+    }
+
+    private fun stateFor(id: String, now: Long = System.currentTimeMillis()): QuotaState {
+        val q = quota.getOrPut(id) { QuotaState(0, 0, 0) }
+        synchronized(q) {
+            if (q.windowStart > 0 && now >= q.windowStart + DAY_MS) {
+                q.windowStart = 0; q.used = 0; q.exhaustedUntil = 0
+            }
+            if (q.exhaustedUntil in 1..now) q.exhaustedUntil = 0
+        }
+        return q
+    }
+
+    private fun countRequest(id: String) {
+        val now = System.currentTimeMillis()
+        val q = stateFor(id, now)
+        synchronized(q) {
+            if (q.windowStart == 0L) q.windowStart = now
+            q.used++
+        }
+        saveQuota()
+    }
+
+    private fun markExhausted(id: String) {
+        val now = System.currentTimeMillis()
+        val q = stateFor(id, now)
+        synchronized(q) {
+            if (q.windowStart == 0L) q.windowStart = now
+            q.exhaustedUntil = q.windowStart + DAY_MS
+        }
+        log("Google: link ${id.take(10)}… hit its daily quota; using the next link")
+        saveQuota(force = true)
+    }
+
+    fun quotaOf(id: String): QuotaView {
+        val q = stateFor(id)
+        return synchronized(q) {
+            QuotaView(q.used, DAILY_LIMIT, q.exhaustedUntil > 0, if (q.windowStart > 0) q.windowStart + DAY_MS else 0L)
+        }
+    }
+
+    private fun isExhausted(id: String) = stateFor(id).exhaustedUntil > 0
 
     private fun handleClient(sock: Socket) {
         sock.soTimeout = 120_000
@@ -222,15 +319,51 @@ class GoogleRelay(
         val gzipped: Boolean get() = body.size > 2 && body[0] == 0x1f.toByte() && body[1] == 0x8b.toByte()
     }
 
+    /** A link-level failure (quota, wrong link, access, key): the next link may still work. */
+    class LinkException(message: String, val quota: Boolean = false) : IllegalStateException(message)
+
+    /** Google's front end could not be reached at all: another link will not help. */
+    class FrontException(message: String) : IllegalStateException(message)
+
+    /**
+     * Relays one request through the link in use. On a quota error or a link failure it moves to
+     * the next link (round-robin) and tries again, so several Google accounts share the load.
+     */
     fun relay(method: String, url: String, headers: List<Pair<String, String>>, body: ByteArray): RelayResponse {
-        val id = deploymentId.ifBlank { throw IllegalStateException("no Apps Script deployment yet") }
+        val all = links
+        if (all.isEmpty()) throw IllegalStateException("no Apps Script deployment yet")
+        val n = all.size
+        val start = cursor.coerceAtLeast(0) % n
+        val order = (0 until n).map { all[(start + it) % n] }
+        val usable = order.filter { !isExhausted(it.id) }.ifEmpty { order }
+        var last: Throwable? = null
+        for (link in usable) {
+            try {
+                val r = relayVia(link, method, url, headers, body)
+                cursor = all.indexOf(link).coerceAtLeast(0)
+                return r
+            } catch (e: LinkException) {
+                if (e.quota) markExhausted(link.id)
+                else log("Google: link ${link.id.take(10)}… failed (${e.message})${if (n > 1) "; trying the next link" else ""}")
+                last = e
+                cursor = (all.indexOf(link) + 1).coerceAtLeast(0) % n
+            }
+        }
+        throw last ?: IllegalStateException("no working Apps Script link")
+    }
+
+    /** Tests one link on its own (no rotation): the HTTP status of a tiny request through it. */
+    fun testLink(link: RelayLink): Int = relayVia(link, "GET", "http://www.gstatic.com/generate_204", emptyList(), ByteArray(0)).status
+
+    private fun relayVia(link: RelayLink, method: String, url: String, headers: List<Pair<String, String>>, body: ByteArray): RelayResponse {
+        val id = link.id
         val h = JSONObject()
         for ((k, v) in headers) {
             val lk = k.lowercase()
             if (lk in Http.HOP || lk == "host" || lk == "content-length" || lk == "accept-encoding" || lk.startsWith("proxy-")) continue
             h.put(k, if (h.has(k)) h.optString(k) + ", " + v else v)
         }
-        val req = JSONObject().put("k", authKey).put("u", url).put("m", method.lowercase()).put("h", h)
+        val req = JSONObject().put("k", link.key.ifBlank { authKey }).put("u", url).put("m", method.lowercase()).put("h", h)
         if (body.isNotEmpty()) req.put("b", Codec.b64(body))
         val payload = req.toString().toByteArray(Charsets.UTF_8)
         var r = fronted("POST", "script.google.com", "/macros/s/$id/exec", payload)
@@ -241,22 +374,28 @@ class GoogleRelay(
             r = fronted("GET", u.host, (u.rawPath ?: "/") + (u.rawQuery?.let { "?$it" } ?: ""), ByteArray(0))
             hops++
         }
-        if (r.status != 200) {
-            val text = String(r.body, Charsets.UTF_8)
-            throw IllegalStateException(
-                when {
-                    r.status == 404 -> "deployment not found (check the web app URL)"
-                    r.status == 401 || r.status == 403 -> "access denied (deploy as: Execute as Me, Who has access: Anyone)"
-                    text.contains("quota", true) -> "daily Google quota used up"
-                    else -> "Google answered HTTP ${r.status}"
-                },
-            )
-        }
         val text = String(r.body, Charsets.UTF_8)
-        val o = runCatching { JSONObject(text) }.getOrElse {
-            throw IllegalStateException(if (text.contains("<html", true)) "the script returned a web page (is it deployed as a web app with access Anyone?)" else "bad answer from the script")
+        if (r.status != 200) {
+            throw when {
+                r.status == 429 || isQuotaText(text) -> LinkException("daily Google quota used up", quota = true)
+                r.status == 404 -> LinkException("deployment not found (check the web app URL)")
+                r.status == 401 || r.status == 403 -> LinkException("access denied (deploy as: Execute as Me, Who has access: Anyone)")
+                else -> LinkException("Google answered HTTP ${r.status}")
+            }
         }
-        if (o.has("e")) throw IllegalStateException("script: " + o.optString("e"))
+        val o = runCatching { JSONObject(text) }.getOrElse {
+            throw if (isQuotaText(text)) LinkException("daily Google quota used up", quota = true)
+            else LinkException(if (text.contains("<html", true)) "the script returned a web page (is it deployed as a web app with access Anyone?)" else "bad answer from the script")
+        }
+        countRequest(id)
+        if (o.has("e")) {
+            val e = o.optString("e")
+            when {
+                isQuotaText(e) -> throw LinkException("daily Google quota used up", quota = true)
+                e == "bad key" -> throw LinkException("the link's key does not match its script")
+                else -> throw IllegalStateException("script: $e")
+            }
+        }
         val outHeaders = ArrayList<Pair<String, String>>()
         o.optJSONObject("h")?.let { hs ->
             for (k in hs.keys()) {
@@ -269,6 +408,10 @@ class GoogleRelay(
         val bodyBytes = o.optString("b").takeIf { it.isNotEmpty() }?.let { Codec.unb64(it) } ?: ByteArray(0)
         return RelayResponse(o.optInt("s", 502), outHeaders, bodyBytes)
     }
+
+    private fun isQuotaText(t: String): Boolean =
+        t.contains("Service invoked too many times", true) || t.contains("Bandwidth quota exceeded", true) ||
+            t.contains("too many times for one day", true)
 
     private class Raw(val status: Int, val headers: List<Pair<String, String>>, val body: ByteArray) {
         fun header(name: String) = headers.firstOrNull { it.first.equals(name, true) }?.second
@@ -285,7 +428,7 @@ class GoogleRelay(
                 badFronts[ip] = System.currentTimeMillis()
             }
         }
-        throw IllegalStateException("cannot reach Google (${last?.message})")
+        throw FrontException("cannot reach Google (${last?.message})")
     }
 
     private val badFronts = ConcurrentHashMap<String, Long>()
@@ -340,6 +483,24 @@ class GoogleRelay(
             return Regex("^[A-Za-z0-9_-]{30,}$").find(t)?.value
         }
 
+        /** One relay link from a pasted web-app URL, optionally carrying its key as #k=<32 hex>. */
+        fun parseLink(input: String): RelayLink? {
+            val t = input.trim()
+            val id = parseDeploymentId(t.substringBefore('#').substringBefore('?')) ?: parseDeploymentId(t) ?: return null
+            val key = Regex("[#?&]k=([0-9a-fA-F]{32})(?![0-9a-fA-F])").find(t)?.groupValues?.get(1)?.lowercase().orEmpty()
+            return RelayLink(id, key)
+        }
+
+        /** Every relay link in a block of text (one per line, or separated by spaces/commas). */
+        fun parseLinks(text: String): List<RelayLink> =
+            text.split(Regex("[\\s,]+")).mapNotNull { parseLink(it) }.distinctBy { it.id }
+
+        /** Links as stored: one URL per line. */
+        fun encodeLinks(list: List<RelayLink>): String = list.joinToString("\n") { it.url() }
+
+        const val DAILY_LIMIT = 20_000
+        private const val DAY_MS = 24L * 3600_000
+
         fun newAuthKey(): String = Codec.hex(randomBytes(16))
 
         private fun randomBytes(n: Int) = ByteArray(n).also { SecureRandom().nextBytes(it) }
@@ -389,6 +550,13 @@ function reply(o) {
 }
 """.trimStart()
     }
+}
+
+/** One Apps Script relay: the deployment id and, when the link carries one, its own key. */
+data class RelayLink(val id: String, val key: String = "") {
+    fun url(): String = "https://script.google.com/macros/s/$id/exec" + (if (key.isNotBlank()) "#k=$key" else "")
+    /** Short label for lists: the start and end of the id. */
+    fun label(): String = if (id.length > 14) id.take(6) + "…" + id.takeLast(4) else id
 }
 
 /** Minimal HTTP/1.1 reading for the proxy and the relay. */

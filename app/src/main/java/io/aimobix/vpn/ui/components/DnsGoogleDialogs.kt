@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -49,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -225,7 +227,7 @@ fun DnsAddDialog(
 
 // ====================================================================== Google setup
 
-/** Semi-automatic setup of the person's own Apps Script relay. */
+/** Semi-automatic setup of the person's own Apps Script relays (one per Google account). */
 @Composable
 fun GoogleSetupDialog(
     visible: Boolean,
@@ -238,11 +240,15 @@ fun GoogleSetupDialog(
     val scope = rememberCoroutineScope()
     val isFa = language == AppLanguage.FA
     val app = context.applicationContext
-    var url by remember { mutableStateOf(GoogleRelayHolder.deployment(app).let { if (it.isBlank()) "" else "https://script.google.com/macros/s/$it/exec" }) }
+    var urls by remember { mutableStateOf(GoogleRelayHolder.links(app).joinToString("\n") { it.url() }) }
     var frontIp by remember { mutableStateOf(GoogleRelayHolder.frontIp(app)) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
+    var editorOpen by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(GoogleRelayHolder.links(app)) }
+    var tick by remember { mutableIntStateOf(0) }
+    val results = remember { mutableStateMapOf<String, String>() }
 
     fun copyCode() {
         val code = GoogleRelay.appsScript(GoogleRelayHolder.authKey(app))
@@ -252,31 +258,42 @@ fun GoogleSetupDialog(
     }
 
     fun saveAndTest() {
-        val id = GoogleRelay.parseDeploymentId(url)
-        if (id == null) {
+        val list = GoogleRelay.parseLinks(urls)
+        if (list.isEmpty()) {
             isError = true
             message = if (isFa) "لینک Web app درست نیست (باید …/macros/s/…/exec باشد)" else "Not a web app URL (…/macros/s/…/exec)"
             return
         }
-        GoogleRelayHolder.setDeployment(app, id)
+        GoogleRelayHolder.setLinks(app, list)
         GoogleRelayHolder.setFrontIp(app, frontIp)
+        saved = list
+        urls = list.joinToString("\n") { it.url() }
+        results.clear()
         busy = true
         isError = false
-        message = if (isFa) "در حال تست از طریق گوگل…" else "Testing through Google…"
+        message = if (isFa) "در حال تست ${list.size} لینک از طریق گوگل…" else "Testing ${list.size} link(s) through Google…"
         scope.launch {
-            val r = withContext(Dispatchers.IO) {
-                runCatching { GoogleRelayHolder.get(app).relay("GET", "http://www.gstatic.com/generate_204", emptyList(), ByteArray(0)).status }
+            val relay = GoogleRelayHolder.get(app)
+            var ok = 0
+            for (link in list) {
+                val r = withContext(Dispatchers.IO) { runCatching { relay.testLink(link) } }
+                results[link.id] = r.fold(
+                    { code -> if (code in 200..399) { ok++; "✓" } else "HTTP $code" },
+                    { e -> e.message ?: "error" },
+                )
+                tick++
             }
             busy = false
-            r.onSuccess { code ->
-                isError = code !in 200..399
-                message = if (!isError) (if (isFa) "کار می‌کند ✓ (HTTP $code)" else "Works ✓ (HTTP $code)") else "HTTP $code"
-                if (!isError) onReady()
-            }.onFailure {
-                isError = true
-                message = (if (isFa) "خطا: " else "Error: ") + it.message
-            }
+            isError = ok == 0
+            message = if (isFa) "$ok از ${list.size} لینک کار می‌کند" + (if (ok > 0) " ✓" else "")
+            else "$ok of ${list.size} link(s) work" + (if (ok > 0) " ✓" else "")
+            if (ok > 0) onReady()
         }
+    }
+
+    if (editorOpen) {
+        AppsScriptEditorDialog(isFa = isFa, onCopyCode = { copyCode() }, onDismiss = { editorOpen = false })
+        return
     }
 
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -287,39 +304,37 @@ fun GoogleSetupDialog(
                     Text(if (isFa) "راه‌اندازی روش گوگل" else "Set up the Google method", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
                 Column(
-                    Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState()),
+                    Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val steps = if (isFa) listOf(
-                        "فقط یک بار لازم است و با حساب گوگل رایگان خودتان انجام می‌شود.",
+                        "با حساب گوگل رایگان خودتان. برای سهمیهٔ بیشتر، همین کار را با چند حساب گوگل انجام دهید و همهٔ لینک‌ها را زیر هم بچسبانید؛ وقتی سهمیهٔ یکی تمام شود، برنامه خودش سراغ بعدی می‌رود.",
                         "۱. «کپی کد» را بزنید.",
-                        "۲. «باز کردن Apps Script» را بزنید و با حساب گوگل خودتان وارد شوید (اگر صفحه کوچک بود، در مرورگر «نسخهٔ دسکتاپ» را روشن کنید).",
+                        "۲. «باز کردن Apps Script» را بزنید (داخل برنامه، نمای کامپیوتری) و با حساب گوگل وارد شوید.",
                         "۳. همهٔ کد پیش‌فرض را پاک کنید، کد کپی‌شده را بچسبانید و ذخیره کنید (آیکون دیسک).",
                         "۴. Deploy ← New deployment ← چرخ‌دنده ← Web app را انتخاب کنید. Execute as: Me و Who has access: Anyone بگذارید و Deploy را بزنید.",
                         "۵. اجازه‌ها را تأیید کنید: Authorize access ← حساب خودتان ← Advanced ← Go to … (unsafe) ← Allow.",
-                        "۶. لینک Web app (که با /exec تمام می‌شود) را کپی کنید، پایین بچسبانید و «ذخیره و تست» را بزنید.",
-                        "بعد از آن، «اتصال» مرورگر داخلی Shadow VPN را باز می‌کند. این روش فقط داخل همین مرورگر کار می‌کند (نه برای برنامه‌های دیگر) و سهمیهٔ روزانهٔ گوگل دارد.",
+                        "۶. لینک Web app (که با /exec تمام می‌شود) را کپی کنید، پایین بچسبانید و «ذخیره و تست» را بزنید. لینکی که ‎#k=…‎ دارد کلید خودش را همراه دارد.",
+                        "بعد از آن، «اتصال» مرورگر داخلی Shadow VPN را باز می‌کند. این روش فقط داخل همین مرورگر کار می‌کند (نه برای برنامه‌های دیگر).",
                     ) else listOf(
-                        "Needed once, with your own free Google account.",
+                        "With your own free Google account. For more quota, do the same with several Google accounts and paste all links, one per line; when one runs out, the app moves to the next.",
                         "1. Tap Copy code.",
-                        "2. Tap Open Apps Script and sign in with your Google account (turn on the browser's desktop site if the page is small).",
+                        "2. Tap Open Apps Script (inside the app, desktop view) and sign in with your Google account.",
                         "3. Delete the default code, paste the copied code and save (disk icon).",
                         "4. Deploy → New deployment → gear → Web app. Execute as: Me, Who has access: Anyone → Deploy.",
                         "5. Authorize: Authorize access → your account → Advanced → Go to … (unsafe) → Allow.",
-                        "6. Copy the Web app URL (ends in /exec), paste it below and tap Save & test.",
-                        "Then Connect opens Shadow VPN's own browser. It works only inside that browser (not for other apps) and has a daily Google quota.",
+                        "6. Copy the Web app URL (ends in /exec), paste it below and tap Save & test. A link ending in #k=… carries its own key.",
+                        "Then Connect opens Shadow VPN's own browser. It works only inside that browser (not for other apps).",
                     )
                     steps.forEach { Text(it, color = Color(0xFFD6DAE6), fontSize = 12.sp) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     DialogPill(if (isFa) "کپی کد" else "Copy code", ShadowStyle.accent2, !busy, Modifier.weight(1f)) { copyCode() }
                     DialogPill(if (isFa) "باز کردن Apps Script" else "Open Apps Script", Color(0xFF60A5FA), !busy, Modifier.weight(1f)) {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://script.google.com/create")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
+                        editorOpen = true
                     }
                 }
-                InputBox(url, "https://script.google.com/macros/s/…/exec", 56, 110) { url = it }
+                InputBox(urls, if (isFa) "لینک‌های …/macros/s/…/exec (هر خط یکی)" else "…/macros/s/…/exec links (one per line)", 56, 130) { urls = it }
                 InputBox(frontIp, if (isFa) "IP گوگل (اختیاری، خالی = خودکار)" else "Google IP (optional, empty = auto)", 40, 60) { frontIp = it }
                 if (message.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -327,11 +342,16 @@ fun GoogleSetupDialog(
                         Text(message, color = if (isError) Color(0xFFFF8A8A) else Color(0xFF83D4B2), fontSize = 12.sp)
                     }
                 }
+                if (saved.isNotEmpty()) {
+                    GoogleQuotaList(saved, isFa, results, tick)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     DialogPill(if (isFa) "از کلیپ‌بورد" else "Paste", Color(0xFF94A3B8), !busy, Modifier.weight(1f)) {
-                        clipboardText(context).takeIf { it.isNotBlank() }?.let { url = it.trim() }
+                        clipboardText(context).trim().takeIf { it.isNotBlank() }?.let { clip ->
+                            urls = if (urls.isBlank()) clip else urls.trimEnd() + "\n" + clip
+                        }
                     }
-                    DialogPill(if (isFa) "ذخیره و تست" else "Save & test", Color(0xFF34D399), !busy && url.isNotBlank(), Modifier.weight(1f)) { saveAndTest() }
+                    DialogPill(if (isFa) "ذخیره و تست" else "Save & test", Color(0xFF34D399), !busy && urls.isNotBlank(), Modifier.weight(1f)) { saveAndTest() }
                 }
                 Text(
                     if (isFa) "بستن" else "Close",
@@ -342,6 +362,137 @@ fun GoogleSetupDialog(
         }
     }
 }
+
+/** One row per relay link: estimated quota left today (bar + number) and the last test result. */
+@Composable
+private fun GoogleQuotaList(links: List<io.aimobix.vpn.engine.google.RelayLink>, isFa: Boolean, results: Map<String, String>, tick: Int) {
+    val app = LocalContext.current.applicationContext
+    val relay = remember { GoogleRelayHolder.get(app) }
+    var now by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) { kotlinx.coroutines.delay(3000); now++ }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            if (isFa) "سهمیهٔ باقی‌ماندهٔ امروز (تخمینی؛ گوگل عدد واقعی را نمی‌دهد)" else "Quota left today (estimate; Google does not report the real number)",
+            color = Color(0xFF9AA3B8), fontSize = 10.5.sp,
+        )
+        // Reading tick/now here re-reads the counters after each test and every few seconds.
+        val active = if (tick + now >= 0) relay.activeLinkId else ""
+        links.forEachIndexed { i, link ->
+            val q = relay.quotaOf(link.id)
+            val color = when {
+                q.exhausted -> Color(0xFFFF6B6B)
+                q.fraction < 0.2f -> Color(0xFFFFB020)
+                else -> Color(0xFF34D399)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${i + 1}. ${link.label()}" + (if (link.key.isNotBlank()) " 🔑" else "") + (if (link.id == active && links.size > 1) (if (isFa) " · فعال" else " · in use") else ""),
+                        color = Color.White, fontSize = 11.5.sp, modifier = Modifier.weight(1f),
+                        style = TextStyle(textDirection = TextDirection.Ltr),
+                    )
+                    results[link.id]?.let { r ->
+                        Text(r.take(40), color = if (r == "✓") Color(0xFF83D4B2) else Color(0xFFFF8A8A), fontSize = 10.5.sp)
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { q.fraction },
+                    color = color,
+                    trackColor = Color.White.copy(alpha = 0.10f),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
+                )
+                Text(
+                    if (q.exhausted) (if (isFa) "تمام شده — بعد از ۲۴ ساعت دوباره" else "Used up — back within 24 h")
+                    else "≈ %,d / %,d".format(q.remaining, q.limit),
+                    color = Color(0xFFB8C0D4), fontSize = 10.5.sp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * script.google.com inside the app with a desktop user agent and a wide, zoomed-out page, so the
+ * Apps Script editor is usable on a phone (the mobile page is not).
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun AppsScriptEditorDialog(isFa: Boolean, onCopyCode: () -> Unit, onDismiss: () -> Unit) {
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var progress by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) { onDispose { runCatching { webView?.destroy() } } }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BackHandler { if (webView?.canGoBack() == true) webView?.goBack() else onDismiss() }
+        Column(Modifier.fillMaxSize().background(Color(0xFF0B0E1A)).statusBarsPadding().navigationBarsPadding().imePadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MethodIcon(R.drawable.ic_method_google, 28)
+                Text("Apps Script", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                DialogPill(if (isFa) "کپی کد" else "Copy code", ShadowStyle.accent2, true, Modifier.width(110.dp)) { onCopyCode() }
+                Text(
+                    "✕", color = Color.White, fontSize = 18.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onDismiss).padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+            Text(
+                if (isFa) "صفحه در نمای کامپیوتری باز است؛ برای بزرگ‌نمایی دو انگشت را باز کنید. برای چسباندن کد، داخل ویرایشگر انگشت را نگه دارید ← Paste."
+                else "Desktop view; pinch to zoom. To paste the code, long-press inside the editor → Paste.",
+                color = Color(0xFFFFD27A), fontSize = 10.5.sp, modifier = Modifier.padding(horizontal = 14.dp),
+            )
+            if (progress in 1..99) {
+                LinearProgressIndicator(progress = { progress / 100f }, color = ShadowStyle.accent1, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            } else Spacer(Modifier.padding(top = 4.dp))
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.userAgentString = DESKTOP_UA
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        settings.setSupportZoom(true)
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        setInitialScale(1)
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val scheme = request?.url?.scheme.orEmpty()
+                                return scheme != "http" && scheme != "https"
+                            }
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                // Desktop layout: a fixed wide viewport, zoomed out to fit the phone.
+                                view?.evaluateJavascript(
+                                    "(function(){var m=document.querySelector('meta[name=viewport]');" +
+                                        "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}" +
+                                        "m.setAttribute('content','width=1280, initial-scale=0.3, minimum-scale=0.1, maximum-scale=5, user-scalable=yes');})();",
+                                    null,
+                                )
+                            }
+                        }
+                        webView = this
+                        loadUrl("https://script.google.com/create")
+                    }
+                },
+            )
+        }
+    }
+}
+
+private const val DESKTOP_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 // ====================================================================== Google browser
 

@@ -784,8 +784,14 @@ fun MethodBadge(methodId: String, size: Dp = 38.dp) {
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier.size(size).clip(RoundedCornerShape(percent = 22)),
         )
-        "dns", "google" -> Image(
-            painter = painterResource(if (methodId == "dns") io.aimobix.vpn.R.drawable.ic_method_dns else io.aimobix.vpn.R.drawable.ic_method_google),
+        "dns", "google", "serverless" -> Image(
+            painter = painterResource(
+                when (methodId) {
+                    "dns" -> io.aimobix.vpn.R.drawable.ic_method_dns
+                    "google" -> io.aimobix.vpn.R.drawable.ic_method_google
+                    else -> io.aimobix.vpn.R.drawable.ic_method_serverless
+                },
+            ),
             contentDescription = null,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier.size(size).clip(RoundedCornerShape(percent = 22)),

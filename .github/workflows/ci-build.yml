@@ -673,7 +673,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: app/dnstunnel-bin
-          key: dnstunnel-bin-v2-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
+          key: dnstunnel-bin-v3-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
 
       - name: Set up Go (dnstt)
         if: steps.dnstunnel-cache.outputs.cache-hit != 'true'
@@ -714,9 +714,18 @@ jobs:
           git -C /tmp/slipstream checkout -q --detach "${SLIPSTREAM_SHA}"
           git -C /tmp/slipstream submodule update -q --init --recursive
           cd /tmp/slipstream
+          TC="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           build_one() {
-            local ABI="$1" TRIPLE="$2"
+            local ABI="$1" TRIPLE="$2" CLANG="$3"
             export ANDROID_ABI="${ABI}"
+            # slipstream-ffi's build.rs compiles its C files with RUST_ANDROID_GRADLE_CC / CC and
+            # archives them with RUST_ANDROID_GRADLE_AR / AR (falls back to the host cc/ar, which
+            # made x86-64 objects the aarch64 linker rejects). Point every C tool at the NDK.
+            local CCV="${TRIPLE//-/_}"
+            export RUST_ANDROID_GRADLE_CC="${TC}/${CLANG}"
+            export RUST_ANDROID_GRADLE_AR="${TC}/llvm-ar"
+            export "CC_${CCV}=${TC}/${CLANG}" "CXX_${CCV}=${TC}/${CLANG}++" "AR_${CCV}=${TC}/llvm-ar"
+            ls -l "${TC}/${CLANG}" "${TC}/llvm-ar"
             export PICOQUIC_BUILD_DIR="/tmp/picoquic-${ABI}"
             unset OPENSSL_CRYPTO_LIBRARY OPENSSL_SSL_LIBRARY OPENSSL_INCLUDE_DIR OPENSSL_USE_STATIC_LIBS
             local CMD=(cargo ndk -t "${ABI}" -P 24 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build)
@@ -744,8 +753,8 @@ jobs:
             fi
             cp "target/${TRIPLE}/release/slipstream-client" "${GITHUB_WORKSPACE}/app/dnstunnel-bin/${ABI}/libslipstream.so"
           }
-          build_one arm64-v8a aarch64-linux-android
-          build_one armeabi-v7a armv7-linux-androideabi
+          build_one arm64-v8a aarch64-linux-android aarch64-linux-android24-clang
+          build_one armeabi-v7a armv7-linux-androideabi armv7a-linux-androideabi24-clang
           file "${GITHUB_WORKSPACE}"/app/dnstunnel-bin/*/libslipstream.so || true
           ls -l "${GITHUB_WORKSPACE}"/app/dnstunnel-bin/*/
 
@@ -754,7 +763,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: app/dnstunnel-bin
-          key: dnstunnel-bin-v2-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
+          key: dnstunnel-bin-v3-${{ env.DNSTT_SHA }}-${{ env.SLIPSTREAM_SHA }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -907,8 +916,8 @@ jobs:
               fi
             done
             VC=$(echo "${BADGING}" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
-            if [[ -z "${VC}" || "${VC}" -lt 10002000 ]]; then
-              echo "::error title=APK Version::${NAME} versionCode ${VC} must be >= 10002000 (above every old build)"
+            if [[ -z "${VC}" || "${VC}" -lt 10003000 ]]; then
+              echo "::error title=APK Version::${NAME} versionCode ${VC} must be >= 10003000 (above every old build)"
               exit 1
             fi
             if echo "${BADGING}" | grep -q "install-location:'auto'\|install-location:'preferExternal'"; then
@@ -936,6 +945,7 @@ jobs:
                   assert b'Java_mz_Universe__1init' in b, f'{path}:{n}: Universe JNI init missing'
               for w in [x for x in want.split(',') if x]:
                   assert f'lib/{w}/libdnstt.so' in names, f'{path}: DNS method client libdnstt.so missing for {w}'
+                  assert f'lib/{w}/libxray.so' in names, f'{path}: Serverless method core libxray.so missing for {w}'
                   if f'lib/{w}/libslipstream.so' not in names:
                       print(f'::warning title=APK::{path.split("/")[-1]}: no slipstream client for {w} (DNS method uses dnstt only)')
               bridges = [n for n in names if n.startswith('lib/') and n.endswith('/libhev-socks5-tunnel.so')]

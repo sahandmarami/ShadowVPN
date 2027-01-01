@@ -20,7 +20,7 @@ env:
   MOZILLA_CORE_SHA: "d42be7573ae36d512dd178b54b61304174a53c3e"
   # Version the core and the TUN service report to each other (upstream release at that commit).
   MOZILLA_CORE_VERSION: "1.0.24"
-  APP_VERSION: "1.0.2"
+  APP_VERSION: "1.0.3"
   # DNS method clients: dnstt (public domain) built here; slipstream-rust v0.1.1 official
   # Windows release (Apache-2.0), pinned by SHA-256.
   DNSTT_SHA: "0c5c52a57d899c05428c116898941761a2ed83c2"
@@ -28,6 +28,9 @@ env:
   SLIPSTREAM_SHA256: "7efc45bafab08aebacba10aa19562793de29dcd67e89f75ce8a3942b8da1e59e"
   SING_BOX_VERSION: "1.14.11"
   SING_BOX_SHA256: "8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405"
+  # Serverless method: official Xray-core release (MPL-2.0), pinned by SHA-256.
+  XRAY_VERSION: "26.12.31"
+  XRAY_SHA256: "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3"
   GOTOOLCHAIN: auto
   CGO_ENABLED: "0"
 
@@ -126,6 +129,19 @@ jobs:
           find sb-dl -iname 'LICENSE*' -exec cp {} engines-out/sing-box-LICENSE.txt \; -quit
           ls -l engines-out/sing-box.exe
 
+      - name: Fetch Xray-core (Serverless method; official release, MPL-2.0, pinned by SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          Z="Xray-windows-64.zip"
+          mkdir -p engines-out xray-dl
+          curl -fsSL -o "xray-dl/$Z" "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/$Z"
+          (cd xray-dl && echo "${XRAY_SHA256}  $Z" | sha256sum -c -)
+          (cd xray-dl && 7z x -y "$Z" >/dev/null)
+          cp xray-dl/xray.exe engines-out/xray.exe
+          cp xray-dl/LICENSE engines-out/xray-LICENSE.txt
+          ls -l engines-out/xray.exe
+
       - name: Set up Go (dnstt)
         uses: actions/setup-go@v5
         with:
@@ -154,6 +170,7 @@ jobs:
           set -euo pipefail
           cp engines-out/*.exe engines-out/lantern-version.txt desktop/resources/windows/
           cp engines-out/sing-box-LICENSE.txt desktop/resources/windows/ 2>/dev/null || true
+          cp engines-out/xray-LICENSE.txt desktop/resources/windows/ 2>/dev/null || true
           cp engines-out/vcruntime140.dll desktop/resources/windows/ 2>/dev/null || true
           mkdir -p desktop/resources/windows/dnstunnel
           cp engine/dnstunnel/* desktop/resources/windows/dnstunnel/

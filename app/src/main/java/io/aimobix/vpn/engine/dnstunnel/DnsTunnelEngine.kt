@@ -99,11 +99,11 @@ class DnsTunnelEngine : VpnMethodEngine {
     }
 
     fun listUrls(c: Context): List<String> =
-        (listOf(DEFAULT_LIST_URL) + prefs(c).getString(KEY_LISTS, "").orEmpty().split('\n'))
+        (DEFAULT_LIST_URLS + prefs(c).getString(KEY_LISTS, "").orEmpty().split('\n'))
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
     private fun saveListUrls(c: Context, urls: List<String>) {
-        prefs(c).edit().putString(KEY_LISTS, urls.filter { it != DEFAULT_LIST_URL }.distinct().joinToString("\n")).apply()
+        prefs(c).edit().putString(KEY_LISTS, urls.filter { it !in DEFAULT_LIST_URLS }.distinct().joinToString("\n")).apply()
     }
 
     private fun selectedId(c: Context) = prefs(c).getString(KEY_SELECTED, "").orEmpty()
@@ -188,6 +188,7 @@ class DnsTunnelEngine : VpnMethodEngine {
                 .filter { old -> parsed.none { it.id == old.id } } + parsed
         }
         saveProfiles(c, list)
+        prefs(c).edit().putLong(KEY_LISTS_AT, System.currentTimeMillis()).apply()
         // Fresh resolver list from the repository when reachable.
         runCatching { fetch(RESOLVERS_URL) }.getOrNull()?.takeIf { DnsTunnelLinks.parseResolvers(it).size > 50 }?.let {
             runCatching { File(cacheDir(c), "resolvers-ir.json").writeText(it) }
@@ -246,6 +247,13 @@ class DnsTunnelEngine : VpnMethodEngine {
                 }
             } else {
                 republish(c)
+                // Free public config lists: fetched on their own when the list is empty or old
+                // (the internet may be open now), cached for when it is not.
+                val age = System.currentTimeMillis() - prefs(c).getLong(KEY_LISTS_AT, 0L)
+                if (!isRunning() && (profiles(c).isEmpty() || age > LISTS_MAX_AGE_MS)) {
+                    runCatching { refreshLists(c) }
+                    republish(c)
+                }
             }
             cachedItems
         }
@@ -565,7 +573,17 @@ class DnsTunnelEngine : VpnMethodEngine {
         private const val KEY_PROFILES = "profiles"
         private const val KEY_LISTS = "lists"
         private const val KEY_SELECTED = "selected"
+        private const val KEY_LISTS_AT = "lists_at"
+        private const val LISTS_MAX_AGE_MS = 6L * 3600_000
         private const val MTU = 1500
+        val DEFAULT_LIST_URLS: List<String> = listOf(
+            DEFAULT_LIST_URL,
+            // Public collectors of free SlipNet configs (fetched at run time, nothing copied into this repo):
+            // Surfboardv2ray/test-slip (MIT) and RaminTabriz/V2rayCollector (Telegram channel collectors).
+            "https://raw.githubusercontent.com/Surfboardv2ray/test-slip/main/tg/config.txt",
+            "https://raw.githubusercontent.com/RaminTabriz/V2rayCollector/main/%F0%9F%93%A1%20telegram/AzadNet/%F0%9F%95%B8%EF%B8%8F%20Slipnet.txt",
+            "https://raw.githubusercontent.com/RaminTabriz/V2rayCollector/main/%F0%9F%93%A1%20telegram/v2rayngvpn/%F0%9F%95%B8%EF%B8%8F%20Slipnet.txt",
+        )
         /** Shadow VPN's own public list (empty until genuinely public configs are added). */
         const val DEFAULT_LIST_URL = "https://raw.githubusercontent.com/sahandmarami/ShadowVPN/main/engine/dnstunnel/configs.txt"
         const val RESOLVERS_URL = "https://raw.githubusercontent.com/sahandmarami/ShadowVPN/main/engine/dnstunnel/resolvers-ir.json"

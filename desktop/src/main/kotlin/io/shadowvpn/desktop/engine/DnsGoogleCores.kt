@@ -28,6 +28,17 @@ object DnsTunnelCore {
     val slipstreamExe: File get() = AppPaths.engine("slipstream-client")
     const val DEFAULT_LIST_URL = "https://raw.githubusercontent.com/sahandmarami/ShadowVPN/main/engine/dnstunnel/configs.txt"
     const val RESOLVERS_URL = "https://raw.githubusercontent.com/sahandmarami/ShadowVPN/main/engine/dnstunnel/resolvers-ir.json"
+    val DEFAULT_LIST_URLS: List<String> = listOf(
+        DEFAULT_LIST_URL,
+        // Public collectors of free SlipNet configs (fetched at run time, nothing copied into this repo):
+        // Surfboardv2ray/test-slip (MIT) and RaminTabriz/V2rayCollector (Telegram channel collectors).
+        "https://raw.githubusercontent.com/Surfboardv2ray/test-slip/main/tg/config.txt",
+        "https://raw.githubusercontent.com/RaminTabriz/V2rayCollector/main/%F0%9F%93%A1%20telegram/AzadNet/%F0%9F%95%B8%EF%B8%8F%20Slipnet.txt",
+        "https://raw.githubusercontent.com/RaminTabriz/V2rayCollector/main/%F0%9F%93%A1%20telegram/v2rayngvpn/%F0%9F%95%B8%EF%B8%8F%20Slipnet.txt",
+    )
+
+    /** True when the public lists should be fetched again (none yet, or older than 6 hours). */
+    fun listsStale(): Boolean = profiles().isEmpty() || System.currentTimeMillis() - load().optLong("lists_at", 0L) > 6L * 3600_000
 
     private var client: Process? = null
     /** Best resolver round trip per profile id (0 = none answered). */
@@ -51,12 +62,12 @@ object DnsTunnelCore {
 
     fun listUrls(): List<String> {
         val arr = load().optJSONArray("lists") ?: JSONArray()
-        return (listOf(DEFAULT_LIST_URL) + (0 until arr.length()).map { arr.optString(it) }).filter { it.isNotBlank() }.distinct()
+        return (DEFAULT_LIST_URLS + (0 until arr.length()).map { arr.optString(it) }).filter { it.isNotBlank() }.distinct()
     }
 
     private fun saveListUrls(list: List<String>) {
         val o = load()
-        o.put("lists", JSONArray(list.filter { it != DEFAULT_LIST_URL }.distinct()))
+        o.put("lists", JSONArray(list.filter { it !in DEFAULT_LIST_URLS }.distinct()))
         save(o)
     }
 
@@ -136,6 +147,7 @@ object DnsTunnelCore {
                 .filter { old -> parsed.none { it.id == old.id } } + parsed
         }
         saveProfiles(list)
+        run { val o = load(); o.put("lists_at", System.currentTimeMillis()); save(o) }
         runCatching { fetch(RESOLVERS_URL) }.getOrNull()?.takeIf { DnsTunnelLinks.parseResolvers(it).size > 50 }?.let {
             runCatching { File(dir, "resolvers-ir.json").writeText(it) }
         }
@@ -263,16 +275,25 @@ object GoogleCore {
         }
         GoogleRelay(File(AppPaths.home, "google")) { AppLog.write(it) }.apply {
             authKey = key
-            deploymentId = AppSettings.get("google_deployment", "")
+            val stored = AppSettings.get("google_links", "")
+            links = if (stored.isNotBlank()) GoogleRelay.parseLinks(stored)
+            else AppSettings.get("google_deployment", "").takeIf { it.isNotBlank() }?.let { listOf(RelayLink(it)) }.orEmpty()
             frontIp = AppSettings.get("google_front_ip", "")
         }
     }
 
-    fun configured() = relay.deploymentId.isNotBlank()
+    fun configured() = relay.links.isNotEmpty()
 
-    fun setDeployment(id: String) {
-        AppSettings.set("google_deployment", id)
-        relay.deploymentId = id
+    fun setLinks(list: List<RelayLink>) {
+        val clean = list.distinctBy { it.id }
+        AppSettings.set("google_links", GoogleRelay.encodeLinks(clean))
+        AppSettings.set("google_deployment", clean.firstOrNull()?.id.orEmpty())
+        relay.links = clean
+    }
+
+    /** Tests one link on its own; null when it works, else the error. */
+    suspend fun testLink(link: RelayLink): String? = withContext(Dispatchers.IO) {
+        runCatching { relay.testLink(link) }.fold({ if (it in 200..399) null else "HTTP $it" }, { it.message ?: "error" })
     }
 
     fun setFrontIp(ip: String) {

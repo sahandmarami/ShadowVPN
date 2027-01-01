@@ -56,7 +56,7 @@ class GoogleEngine : VpnMethodEngine {
     }
 }
 
-/** The one relay of this app run, with the person's deployment settings. */
+/** The one relay of this app run, with the person's relay links (one per Google account). */
 object GoogleRelayHolder {
     private var relay: GoogleRelay? = null
     private val _configured = MutableStateFlow(false)
@@ -75,22 +75,29 @@ object GoogleRelayHolder {
         }
         val r = GoogleRelay(File(c.filesDir, "google")) { AppLog.info(LogCategory.CORE, it) }
         r.authKey = key
-        r.deploymentId = p.getString("deployment", "").orEmpty()
+        val stored = p.getString("links", null)
+        r.links = if (stored != null) GoogleRelay.parseLinks(stored)
+        else p.getString("deployment", "").orEmpty().takeIf { it.isNotBlank() }?.let { listOf(RelayLink(it)) }.orEmpty()
         r.frontIp = p.getString("front_ip", "").orEmpty()
         relay = r
-        _configured.value = r.deploymentId.isNotBlank()
+        _configured.value = r.links.isNotEmpty()
         return r
     }
 
-    fun isConfigured(c: Context) = get(c).deploymentId.isNotBlank()
+    fun isConfigured(c: Context) = get(c).links.isNotEmpty()
 
     fun authKey(c: Context) = get(c).authKey
 
-    fun setDeployment(c: Context, id: String) {
-        prefs(c).edit().putString("deployment", id).apply()
-        get(c).deploymentId = id
-        _configured.value = id.isNotBlank()
+    fun links(c: Context): List<RelayLink> = get(c).links
+
+    fun setLinks(c: Context, list: List<RelayLink>) {
+        val clean = list.distinctBy { it.id }
+        prefs(c).edit().putString("links", GoogleRelay.encodeLinks(clean)).remove("deployment").apply()
+        get(c).links = clean
+        _configured.value = clean.isNotEmpty()
     }
+
+    fun setDeployment(c: Context, id: String) = setLinks(c, if (id.isBlank()) emptyList() else listOf(RelayLink(id)))
 
     fun deployment(c: Context) = get(c).deploymentId
 

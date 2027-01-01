@@ -117,6 +117,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             MethodId.WINDSCRIBE -> connectWindscribe()
             MethodId.DNS -> connectDns()
             MethodId.GOOGLE -> connectGoogle()
+            MethodId.SERVERLESS -> connectServerless()
             else -> t("این روش هنوز روی ویندوز فعال نیست", "This method is not available on Windows yet")
         }
         if (err != null) {
@@ -180,6 +181,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
             MethodId.V2RAY, MethodId.WINDSCRIBE -> kotlinx.coroutines.withContext(Dispatchers.IO) { V2RayCore.stopBlocking() }
             MethodId.DNS -> kotlinx.coroutines.withContext(Dispatchers.IO) { DnsTunnelCore.stopBlocking() }
             MethodId.GOOGLE -> kotlinx.coroutines.withContext(Dispatchers.IO) { GoogleCore.stopBlocking() }
+            MethodId.SERVERLESS -> kotlinx.coroutines.withContext(Dispatchers.IO) { ServerlessCore.stopBlocking() }
         }
         lanternWatch = LanternWatch()
         activeMethod = null
@@ -590,6 +592,33 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         }
     }
 
+    // ---------------------------------------------------------------- Serverless (Xray fragment)
+
+    private suspend fun connectServerless(): String? {
+        if (!ServerlessCore.available()) return t("هستهٔ Xray در این نسخه نیست", "The Xray core is missing from this build")
+        if (MozillaCore.running()) runCatching { MozillaCore.power(false) }
+        if (LanternService.available() && LanternService.status()?.status == "connected") LanternService.disconnect()
+        update { it.copy(detail = t("امتحان تنظیمات تکه‌تکه کردن…", "Trying fragment settings…")) }
+        val err = ServerlessCore.connect()
+        if (err != null) {
+            AppLog.write("serverless failed: $err")
+            return t(
+                "روش بدون سرور روی این شبکه سایت‌های فیلترشده را باز نکرد. این روش اینترنت بین‌الملل لازم دارد؛ V2Ray، موزیلا یا DNS را امتحان کنید.",
+                "Serverless did not open filtered sites on this network. It needs the international internet; try V2Ray, Mozilla or DNS.",
+            )
+        }
+        update {
+            it.copy(
+                selectionName = "Xray fragment",
+                notice = t(
+                    "بدون سرور روی «پراکسی سیستم» وصل است: مرورگرها و برنامه‌هایی که پراکسی ویندوز را می‌پذیرند. برای فیلترینگ SNI/DNS است؛ سایت‌هایی که IPشان بسته است باز نمی‌شوند.",
+                    "Serverless is connected as the system proxy (browsers and apps that follow the Windows proxy). It beats SNI/DNS filtering; sites blocked by IP stay blocked.",
+                ),
+            )
+        }
+        return null
+    }
+
     // ---------------------------------------------------------------- Google relay
 
     private suspend fun connectGoogle(): String? {
@@ -772,6 +801,14 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
                             return@launch
                         }
                     }
+                    MethodId.SERVERLESS -> {
+                        if (!ServerlessCore.running()) {
+                            update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("هستهٔ Xray متوقف شد", "The Xray core stopped")) }
+                            ServerlessCore.stopBlocking()
+                            activeMethod = null
+                            return@launch
+                        }
+                    }
                     MethodId.GOOGLE -> {
                         if (!GoogleCore.running()) {
                             update { it.copy(phase = Phase.ERROR, connectedAt = 0, error = t("رلهٔ گوگل متوقف شد", "The Google relay stopped")) }
@@ -877,6 +914,7 @@ class VpnController(private val scope: CoroutineScope = CoroutineScope(Superviso
         V2RayCore.stopBlocking()
         runCatching { DnsTunnelCore.stopBlocking() }
         runCatching { GoogleCore.stopBlocking() }
+        runCatching { ServerlessCore.stopBlocking() }
         LanternLogTail.stop()
         MozillaCore.shutdown()
     }
